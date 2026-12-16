@@ -150,11 +150,16 @@ async def domain_risk(name, country):
                 domain, None, type=socket.SOCK_STREAM), 2.5)
             return bool(records)
         except socket.gaierror as err:
-            return err.errno not in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", -5), 11001, 11004)
+            if err.errno in (socket.EAI_NONAME, getattr(socket, "EAI_NODATA", -5), 11001, 11004):
+                return False
+            return None
         except (OSError, asyncio.TimeoutError, UnicodeError):
-            return True
+            return None
 
     domains = domain_candidates(name, country)
     if not domains:
         return None
-    return any(await asyncio.gather(*(lookup(d) for d in domains)))
+    answers = await asyncio.gather(*(lookup(d) for d in domains))
+    if any(answers):
+        return True
+    return None if None in answers else False

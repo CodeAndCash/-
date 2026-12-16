@@ -152,6 +152,7 @@ def build_query(
     country: str = "",
     result_limit: int | None = None,
     require_phone: bool = False,
+    compact: bool = False,
 ) -> str:
     country_area = bbox is None
     if country_area:
@@ -175,13 +176,27 @@ def build_query(
         term = custom_term(custom)
         if not term:
             raise GeoError("Слово для поиска должно содержать буквы или цифры.")
-        clauses.append(f'nwr["name"~"{first_letter_both_cases(term)}",i]{business}{phone}{location};')
+        words, tags = niches.custom_terms(custom)
+        if not words:
+            raise GeoError("Введите название ниши.")
+        for flt in tags:
+            clauses.append(f"nwr{flt}{phone}{location};")
+        pattern = first_letter_both_cases("|".join(words))
+        if compact:
+            if not clauses:
+                clauses.append(f'nwr["name"~"{pattern}",i]{business}{phone}{location};')
+        else:
+            clauses.append(f'nwr[~"^(name|name:en|name:ru|brand)$"~"{pattern}",i]{business}{phone}{location};')
+        category = "|".join(w.replace(" ", "_") for w in words)
+        if not compact:
+            clauses.append(f'nwr[~"^({niches.BUSINESS_KEYS}|sport|cuisine)$"~"^({category})$",i]{phone}{location};')
     else:
         spec = niches.get(niche)
         for flt in spec["osm"]:
             clauses.append(f"nwr{flt}{phone}{location};")
-        if spec.get("name"):
-            clauses.append(f'nwr["name"~"{first_letter_both_cases(spec["name"])}",i]{business}{phone}{location};')
+        if spec.get("name") and not (compact and clauses):
+            label = "|".join([spec["name"], *(niches.plain(word) for word in niches.ALIASES.get(niche, "").split("|") if len(word) >= 5)])
+            clauses.append(f'nwr["name"~"{first_letter_both_cases(label)}",i]{business}{phone}{location};')
     output = "out center tags;"
     if result_limit:
         output = f"out center tags {max(1, min(int(result_limit), 1500))};"
@@ -946,6 +961,23 @@ async def _report(callback, *args) -> None:
         log.exception("Search callback failed")
 
 
+def empty_reason(stats, require_phone=False, require_social=False):
+    if not stats.get("pool"):
+        return "В этой области нет карточек по запросу. Попробуйте другое название ниши или поиск по стране."
+    if not stats.get("eligible"):
+        if stats.get("single"):
+            return "Нашлись карточки из одного источника. Отключите «Только два источника и больше»."
+        if stats.get("taken"):
+            return "Подходящие компании уже выданы или исключены. Проверьте раздел «Клиенты» и архив."
+    if require_social:
+        return "Не удалось подтвердить открытый профиль. Попробуйте снять фильтр «С открытой соцсетью»."
+    if require_phone:
+        return "Попробуйте снять фильтр «С телефоном», чтобы увидеть другие способы связи."
+    if stats.get("mode") == "none":
+        return "Карточки есть, но у них обнаружены признаки сайта или нет контакта. Попробуйте другую нишу."
+    return "По этому фильтру новых компаний с контактами нет. Попробуйте другую нишу или другой город."
+
+
 async def run_search(
     country: str,
     city: str,
@@ -968,6 +1000,7 @@ async def run_search(
     require_social: bool = False,
     require_match: bool = False,
     check_domains: bool = True,
+    diagnostics: dict | None = None,
 ) -> list[dict]:
     """Проверяем тип предложения после объединения всех сведений о компании.
 
@@ -977,6 +1010,8 @@ async def run_search(
     country = country.upper()
     if mode == "both" or mode not in MODE_SITES:
         mode = "none"
+    stats = diagnostics if diagnostics is not None else {}
+    stats.update(mode=mode, taken=0, single=0)
     allowed_sites = MODE_SITES[mode]
     taken = set() if callable(exclude_tokens) else set(exclude_tokens or ())
     checked = 0
@@ -1066,8 +1101,20 @@ async def run_search(
                     query = build_query(
                         bbox, niche, custom, country=country, result_limit=result_limit,
                         require_phone=False,
+                        compact=bool(bbox and bbox[2] - bbox[0] > .16 and not widened),
                     )
-                    elements = await overpass(session, query)
+                    try:
+                        elements = await asyncio.wait_for(overpass(session, query), timeout=24)
+                    except (GeoError, asyncio.TimeoutError):
+                        if not bbox:
+                            raise
+                        # Retry with a smaller, tag-first query when a large city times out.
+                        south, west, north, east = bbox
+                        dx, dy = (east - west) * .22, (north - south) * .22
+                        inner = (south + dy, west + dx, north - dy, east - dx)
+                        retry = build_query(inner, niche, custom, country=country,
+                                            result_limit=result_limit, compact=True)
+                        elements = await asyncio.wait_for(overpass(session, retry), timeout=16)
                     osm = [
                         candidate for candidate in (
                             osm_candidate(element, country, area_city) for element in elements
@@ -1075,6 +1122,9 @@ async def run_search(
                     ]
                     osm.sort(key=lambda item: (-_richness(item), -len(item["tags"])))
                     add(osm)
+                except asyncio.TimeoutError:
+                    failures.append("osm")
+                    await _report(on_source_error, "osm", "OpenStreetMap не успел ответить.")
                 except GeoError as exc:
                     if niche == niches.CUSTOM and "буквы или цифры" in str(exc):
                         raise
@@ -1083,7 +1133,7 @@ async def run_search(
                     await _report(on_source_error, "osm", f"{area_city or country}: {exc}")
 
             nonlocal extra_cities
-            check_maps = bool(bbox and not widened and (city or extra_cities < 2))
+            check_maps = bool(bbox and (city or (not widened and extra_cities < 3)))
             if check_maps:
                 extra_cities += 1
             osm_task = asyncio.create_task(from_osm())
@@ -1095,7 +1145,7 @@ async def run_search(
                 elif config.OVERTURE_CLOUD and check_maps:
                     extra.append(optional_source("overture", asyncio.wait_for(
                         open_places.search(session, country, area_city, bbox, niche, custom), timeout=36)))
-                if config.WIKIDATA_ENABLED and check_maps:
+                if config.WIKIDATA_ENABLED and check_maps and not widened:
                     extra.append(optional_source("wikidata", places.wiki_search(
                         session, country, area_city, bbox, niche, custom)))
                 if GOOGLE_PLACES_API_KEY or DGIS_API_KEY or extra:
@@ -1133,7 +1183,7 @@ async def run_search(
         async def area_bbox(area_city: str):
             """Координаты известных городов лежат в cities.json — без геокодера и ожидания.
             Неизвестное название (старые клиенты, свой ввод) ищем через Nominatim."""
-            box = countries.city_bbox(country, area_city)
+            box = countries.city_bbox(country, area_city, scale=1.25)
             if box:
                 return box, True
             return await geocode(session, area_city, country), False
@@ -1142,7 +1192,7 @@ async def run_search(
             box, from_point = await area_bbox(area_city)
             before = useful_count()
             await collect_area(area_city, box)
-            if from_point and useful_count() - before < count:
+            if from_point and useful_count() - before < count and (city or not before):
                 # мало бизнесов в центре — один раз расширяем район (пригороды, агломерация)
                 wide = countries.city_bbox(country, area_city, scale=2.2)
                 if wide:
@@ -1175,6 +1225,8 @@ async def run_search(
             if not order:
                 await collect_area("", None)
 
+        stats["pool"] = len(candidates)
+        stats["failures"] = sorted(set(failures))
         if not candidates and failures:
             raise GeoError(
                 "Источники данных сейчас недоступны. Попробуйте через несколько минут."
@@ -1182,7 +1234,7 @@ async def run_search(
 
         if mode == "none" and require_match and failures and len({
                 "osm" if c.get("source") == "geoapify" else c.get("source") for c in candidates}) < 2:
-            raise GeoError("Не удалось сверить две карты. Попробуйте позже или включите компании из одного источника.")
+            raise GeoError("Не удалось сверить две карты. Отключите «Только два источника и больше» или повторите позже.")
 
         if config.VK_SERVICE_TOKEN:
             try:
@@ -1246,12 +1298,26 @@ async def run_search(
         unique_candidates = []
         candidate_limit = count * 6 + 40
         # Отсев до лимита, иначе первые карточки с сайтами вытесняют подходящие.
-        eligible = [
-            g for g in groups
-            if (mode != "none" or not require_match or evidence.source_count(g[0]) >= 2)
-            and not g[0].get("excluded") and _possible(g[0], mode) and not (taken and g[3] & taken)
-            and not own_index.find_duplicate(_identity(g[0], country, city))
-        ]
+        eligible = []
+        for g in groups:
+            row = g[0]
+            if not _possible(row, mode):
+                continue
+            if row.get("excluded") or (taken and g[3] & taken) or own_index.find_duplicate(_identity(row, country, city)):
+                stats["taken"] += 1
+                continue
+            if mode == "none":
+                if require_match and evidence.source_count(row) < 2:
+                    stats["single"] += 1
+                    continue
+                if require_phone and not cn.phones(row.get("phone_raw"), country):
+                    continue
+                if require_social and not any((row.get("contacts") or {}).get(k) for k in ("tg","ig","vk","vkg","fb","tt","li")):
+                    continue
+            eligible.append(g)
+        if mode == "none":
+            eligible.sort(key=lambda g: evidence.source_count(g[0]) < 2)
+        stats["eligible"] = len(eligible)
         for candidate, _identity_old, pretty, _tokens in eligible[:candidate_limit]:
             # После склейки признаки пересчитываем: добавились телефоны, адрес и контакты.
             merged_phones = cn.phones(candidate["phone_raw"], country)
@@ -1288,7 +1354,7 @@ async def run_search(
             if mode == "none" and check_domains:
                 async with lookups:
                     risk = await evidence.domain_risk(candidate["name"], country)
-                if risk:
+                if risk or (risk is None and require_match):
                     return
                 domain_checked = risk is False
             async with semaphore:
@@ -1354,6 +1420,7 @@ async def run_search(
                 "niche_id": niche,
                 "listing_count": evidence.source_count(candidate),
                 "domain_checked": domain_checked,
+                "manual_check": mode == "none" and (not domain_checked or evidence.source_count(candidate) < 2),
                 "mode": mode,
                 "link_states": states,
                 "phones": [v for _, v in cn.phones(candidate["phone_raw"], country)],
@@ -1424,20 +1491,28 @@ async def run_search(
                 if progress:
                     await progress(len(results), checked)
 
-        tasks = [
-            asyncio.create_task(track(*candidate))
-            for candidate in unique_candidates
-        ]
-        try:
-            for task in asyncio.as_completed(tasks):
-                await task
-                if len(results) >= count:
-                    break
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        # Fill from corroborated records first. A fast single-source result must
+        # never take the last place while a better match is still being checked.
+        stages = [unique_candidates]
+        if mode == "none" and not require_match:
+            stages = [[r for r in unique_candidates if evidence.source_count(r[0]) >= 2],
+                      [r for r in unique_candidates if evidence.source_count(r[0]) < 2]]
+        for stage in stages:
+            if len(results) >= count:
+                break
+            tasks = [asyncio.create_task(track(*candidate)) for candidate in stage]
+            try:
+                for task in asyncio.as_completed(tasks):
+                    await task
+                    if len(results) >= count:
+                        break
+            finally:
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
-        output = sorted(results, key=lambda item: -item["hot"])[:count]
+        output = sorted(results, key=lambda item: (
+            item["info"]["manual_check"], -item["info"]["listing_count"], -item["hot"]
+        ))[:count]
     return output

@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import re
+from functools import lru_cache
+
 from .services import ADDITIONAL, OFFERS
 
 CUSTOM = 5
@@ -232,3 +235,157 @@ def public_list() -> list[dict]:
     items = [{"id": key, "title": NICHES[key]["title"], "short": NICHES[key]["short"], **OFFERS[key]} for key in ORDER]
     items.append({"id": CUSTOM, "title": "Своя ниша", "short": "Своя", **OFFERS[CUSTOM]})
     return items
+
+
+# Category labels vary between countries and directories. Use the same intent
+# for a custom query and a preset without sending raw regular expressions.
+ALIASES = {
+    0: "барбер|барбершоп|barber shop|barbers|barberia|barbearia|barbier|barbería",
+    1: "салон красоты|студия красоты|beauty shop|hairdresser|hairdressing salon|beauty services|coiffure|fryzjer|peluquería|salão de beleza|friseur",
+    2: "автосервис|сто|автомастерская|auto repair|car repair service|garage automobile|taller mecánico|autowerkstatt|warsztat samochodowy",
+    3: "стоматология|стоматолог|dental clinic|dental care|dentist office|dentista|dentiste|zahnarzt|clínica dental",
+    4: "спортзал|фитнес|фитнес клуб|gym|health club|fitness centre|fitnessstudio|gimnasio|siłownia",
+    6: "маникюр|ногтевая студия|nail salon|nails|nail spa|nagelstudio|onglerie",
+    7: "кафе|кофейня|кофе|кофейни|coffee shop|caffè|cafeteria|cafetería|kaffeehaus|kawiarnia",
+    8: "ресторан|restaurante|ristorante|restauracja|bistro|gaststätte",
+    9: "ветклиника|ветеринар|veterinary clinic|veterinary services|veterinario|tierarzt",
+    10: "языковая школа|language schools|language centre|sprachschule|école de langues",
+    11: "массаж|спа|massage therapist|day spa|massage therapy",
+    12: "косметолог|aesthetic medicine|skin care|medical spa|skin care clinic",
+    13: "тату|тату салон|tattoo parlour|tattoo parlor|tattoo shop|tattoo and piercing",
+    14: "парикмахерская|hair salon|hairdresser|hairstylist|fryzjer|friseur|coiffeur",
+    15: "медцентр|клиника|medical centre|medical clinic|physician|arztpraxis",
+    16: "танцы|школа танцев|dance school|dance studio|tanzschule",
+    17: "баня|сауна|sauna|bath house|hammam",
+    18: "отель|гостиница|хостел|bed and breakfast|motel|inn|pension|albergo",
+    19: "пекарня|кондитерская|cake shop|boulangerie|bäckerei|piekarnia|pastelería",
+    20: "пиццерия|суши|pizza restaurant|pizza place|sushi restaurant|pizzeria",
+    21: "цветы|цветочный магазин|flower shop|florist shop|floristería|fleuriste|kwiaciarnia",
+    22: "фотограф|фотостудия|photographer|photography studio|photo studio|fotograf",
+    23: "юрист|адвокат|attorney|lawyer|legal services|solicitor|rechtsanwalt|abogado",
+    24: "бухгалтер|accountant|accounting firm|tax preparation|bookkeeping",
+    25: "риелтор|риэлтор|агентство недвижимости|estate agent|real estate agent|realtor|immobilienmakler",
+    26: "строительство|general contractor|building contractor|construction services|renovation",
+    27: "мебель|столяр|cabinet maker|carpenter|furniture maker|bespoke furniture",
+    28: "автомойка|детейлинг|car detailing|auto detailing|car wash|autowäsche",
+    29: "автошкола|driving instructor|fahrschule|autoescuela",
+    30: "детский центр|day care|child care|nursery school|preschool",
+    31: "груминг|зоомагазин|pet groomer|dog grooming|pet supplies",
+    32: "магазин одежды|clothing store|fashion boutique|clothing shop|boutique",
+    33: "ремонт телефонов|mobile phone repair|electronics repair|computer repair|cell phone repair",
+    34: "прачечная|химчистка|laundromat|laundry service|dry cleaners|laverie",
+    35: "ювелир|jeweller|jewelry repair|jewellery shop|goldsmith",
+    36: "керамика|гончарная студия|pottery|ceramics|pottery classes|keramik",
+    37: "скалодром|climbing center|climbing centre|bouldering gym|kletterhalle",
+    38: "прокат каяков|прокат сапов|canoeing and kayaking|kayaking|sup hire",
+    39: "глэмпинг|кемпинг|camping|camping site|campingplatz|camping ground",
+    40: "зоогостиница|передержка|pet hotel|dog daycare|dog kennel|boarding kennels",
+    41: "коворкинг|co working space|coworking center|shared workspace",
+    42: "веломастерская|ремонт велосипедов|cycle repair|bicycle service",
+    43: "велопрокат|bicycle hire|bike hire|bike rentals",
+    44: "переплетная мастерская|book binding|bindery",
+    45: "ателье|пошив одежды|seamstress|tailoring|alterations|schneiderei",
+    46: "реставрация мебели|перетяжка мебели|furniture repair|upholstery shop",
+    47: "обжарка кофе|coffee roasting|coffee roasters|roastery",
+    48: "квест|квест комната|escape room center|escape rooms",
+    49: "ремонт обуви|shoe repair shop|schuhmacher",
+    50: "типография|печать|digital printing|printing company|copy shop",
+    51: "звукозапись|студия звукозаписи|sound recording studio|music studio",
+    52: "репетиционная база|rehearsal space|band rehearsal",
+    53: "конный клуб|horse riding|riding school|equestrian centre|stables",
+    54: "школа серфинга|surfing lessons|surfing instructor",
+    55: "дайвинг|diving center|dive centre|scuba diving|diving school",
+    56: "падел|padel tennis|padel courts",
+    57: "питомник растений|садовый центр|nurseries and gardening|gartencenter",
+    58: "переезды|грузчики|moving service|moving and storage|removal company",
+    59: "склад самообслуживания|self storage facility|storage units",
+    60: "ремонт часов|watch repair shop|clock repair",
+    61: "багетная мастерская|framing shop|picture frames",
+    62: "видеограф|видеосъемка|video production service|videography",
+    63: "кинолог|дрессировка собак|dog training school|pet training",
+    64: "экскурсии|гид|tour operator|guided tours|tour guides",
+    65: "прокат костюмов|costume hire|costume shop",
+    66: "музыкальная школа|music teacher|music instructor|musikschule",
+    67: "стекольная мастерская|glass shop|glass cutting",
+    68: "фермерская лавка|farm store|farmers market|farmers' market",
+    69: "прокат инструментов|equipment hire|tool rentals|tool rental service",
+    70: "винодельня|wine producer|wine estate|weingut",
+    71: "аренда декора|прокат декора|event hire|party rental|event equipment",
+    72: "кулинарная студия|кулинарная школа|cooking class|cookery classes",
+    73: "свадебная площадка|wedding reception venue|banquet hall",
+    74: "настольные игры|board games|tabletop games|boardgame",
+    75: "ремонт кофемашин|coffee equipment repair|espresso repair",
+}
+
+# Additional custom terms outside the preset catalogue, including OSM category tags.
+EXTRA = [
+    ("клининг|уборка|уборка квартир|house cleaning|cleaning service|cleaners", "office=cleaning"),
+    ("шиномонтаж|шины|tyre shop|tire shop|tire service|tyres", "shop=tyres"),
+    ("электрик|электромонтаж|electrician|electrical contractor", "craft=electrician"),
+    ("сантехник|сантехника|plumber|plumbing service", "craft=plumber"),
+    ("ремонт замков|замки|locksmith|key cutting", "craft=locksmith"),
+    ("доставка еды|food delivery|meal delivery", ""),
+    ("доставка|курьерская служба|courier service|courier", "office=courier"),
+    ("йога|студия йоги|yoga|yoga studio", "sport=yoga"),
+    ("пилатес|pilates|pilates studio", "sport=pilates"),
+    ("автопрокат|прокат авто|аренда авто|car rental|car hire", "amenity=car_rental"),
+    ("автосалон|car dealership|car dealer", "shop=car"),
+    ("автозапчасти|auto parts|car parts", "shop=car_parts"),
+    ("бар|cocktail bar|bar", "amenity=bar"),
+    ("паб|pub|irish pub", "amenity=pub"),
+    ("кальянная|hookah bar|shisha lounge", "amenity=hookah_lounge"),
+    ("оптика|оптик|optician|optical shop", "shop=optician"),
+    ("веломагазин|bike shop|bicycle store", "shop=bicycle"),
+    ("турагентство|турфирма|travel agency|travel agent", "shop=travel_agency"),
+    ("частный детский сад|детский сад|kindergarten|childcare", "amenity=kindergarten"),
+    ("мороженое|ice cream|gelato|ice cream shop", "amenity=ice_cream"),
+    ("шаурма|кебаб|kebab|shawarma", "cuisine=kebab"),
+    ("бассейн|swimming pool", "leisure=swimming_pool"),
+    ("логопед|speech therapist|speech therapy", "healthcare=speech_therapist"),
+    ("психолог|psychologist|psychotherapist|counselling", "healthcare=psychotherapist"),
+    ("физиотерапия|физиотерапевт|physiotherapy|physiotherapist", "healthcare=physiotherapist"),
+    ("хиропрактик|chiropractor|chiropractic", "healthcare=chiropractor"),
+    ("ремонт компьютеров|computer repair|pc repair", "craft=computer_repair"),
+    ("суши бар|sushi|sushi bar", "cuisine=sushi"),
+    ("тренер|персональный тренер|personal trainer|personal training", ""),
+    ("свадебный фотограф|wedding photographer|wedding photography", ""),
+    ("маркетинг|рекламное агентство|marketing agency|advertising agency", "office=advertising_agency"),
+    ("страхование|страховой агент|insurance agency|insurance broker", "office=insurance"),
+    ("организация праздников|event planner|event management|event planning", ""),
+]
+
+
+def plain(text):
+    return " ".join(re.sub(r"[\W_]+", " ", text.casefold().replace("ё", "е")).split())
+
+
+def labels(niche):
+    spec = get(niche)
+    return list(dict.fromkeys([*ALIASES.get(niche, "").split("|"), *spec["google_en"], *spec["google_ru"]]))
+
+
+@lru_cache(maxsize=256)
+def custom_terms(text):
+    """Expand only exact catalogue matches. Keep free-form alternatives literal."""
+    words, tags = [], []
+    for part in re.split(r"[,;|\n]", text)[:5]:
+        q = plain(part)
+        if not q:
+            continue
+        words.append(q)
+        for group, tag in EXTRA:
+            if q in group.split("|"):
+                words.extend(group.split("|"))
+                if tag:
+                    key, value = tag.split("=")
+                    tags.append(f'["{key}"="{value}"]')
+                break
+        else:
+            for i in ORDER:
+                spec = get(i)
+                terms = labels(i)
+                if q in {plain(v) for v in [*terms, spec["title"], spec["short"]]}:
+                    words.extend(terms)
+                    tags.extend(spec["osm"])
+                    break
+    return tuple(dict.fromkeys(plain(w) for w in words if plain(w)))[:32], tuple(dict.fromkeys(tags))[:12]

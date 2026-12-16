@@ -19,7 +19,8 @@ WEB = config.ROOT_DIR / "web"
 DOCUMENTS = {"/", "/index.html", "/parser/", "/parser/index.html"}
 WEBHOOKS = {"/api/pay/crypto", "/api/pay/xrocket", "/api/pay/tribute"}
 ASSETS = {"/app.css", "/app.js", "/icons.js", "/i18n.js", "/cc/embed.js", "/cc/bird.js", "/cc/embed.css",
-          "/parser/app.js", "/img/bird.svg", "/fonts/Onest.woff"}
+          "/parser/app.js", "/parser/client-map.js", "/parser/client-map.css",
+          "/parser/vendor/leaflet.js", "/parser/vendor/leaflet.css", "/parser/vendor/leaflet.LICENSE.txt", "/img/bird.svg", "/fonts/Onest.woff"}
 PRIVATE = {"Cache-Control": "private, no-store", "Vary": "X-Init-Data"}
 
 

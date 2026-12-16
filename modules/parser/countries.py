@@ -59,6 +59,7 @@ _PRESETS = {
     "NZ": ("Новая Зеландия", "Auckland|Wellington|Christchurch"),
 }
 TITLES.update({code: values[0] for code, values in _PRESETS.items()})
+_ORIGINAL_COUNTRIES = frozenset(ORDER)
 ORDER.extend(_PRESETS)
 ORDER.extend(sorted(SUPPORTED_REGIONS.difference(ORDER)))
 
@@ -75,10 +76,13 @@ def _load() -> dict[str, list[dict]]:
         raw = json.loads(_DATA_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
+    # Выборка городов из GeoNames cities5000, https://www.geonames.org/export/
+    # CC BY 4.0. Сохраняем исходные списки, где они уже есть.
+    extra = json.loads(_DATA_FILE.with_name("cities-extra.json").read_text(encoding="utf-8"))
     data: dict[str, list[dict]] = {}
     for code in ORDER:
         items = []
-        for row in raw.get(code, []):
+        for row in raw.get(code) or extra.get(code, []):
             # [название по-русски, местное название, широта, долгота, население]
             try:
                 name, local, lat, lon, population = row[:5]
@@ -115,8 +119,10 @@ _ALIASES = {
 }
 
 COUNTRIES: dict[str, dict] = {
-    code: {"title": TITLES.get(code, code), "cities": ([item["name"] for item in _CITIES.get(code, [])]
-          or (_PRESETS[code][1].split("|") if code in _PRESETS else []))}
+    code: {"title": TITLES.get(code, code), "cities": list(dict.fromkeys(
+        (_PRESETS[code][1].split("|") if code in _PRESETS else [])
+        + [item["name"] for item in _CITIES.get(code, [])]
+    ))}
     for code in ORDER
 }
 
@@ -144,7 +150,11 @@ def city_bbox(
     item = find(country, city)
     if not item:
         return None
-    radius_km = min(12.0, max(2.0, 1.5 + math.sqrt(max(item["population"], 0)) / 400)) * scale
+    root_pop = math.sqrt(max(item["population"], 0))
+    if country.upper() in _ORIGINAL_COUNTRIES:
+        radius_km = min(12.0, max(2.0, 1.5 + root_pop / 400)) * scale
+    else:
+        radius_km = min(12.0, max(3.2, 2.4 + root_pop / 175)) * scale
     dlat = radius_km / 111.0
     dlon = radius_km / (111.0 * max(0.2, math.cos(math.radians(item["lat"]))))
     return (
@@ -158,8 +168,13 @@ def search_order(country: str, rng: random.Random | None = None) -> list[str]:
     items = cities(country)[:AUTO_CITIES]
     if not items:
         return []
-    start = (rng or random).randrange(len(items))
-    return items[start:] + items[:start]
+    # Always include a major centre, then rotate the remaining cities.
+    if len(items) < 3:
+        return items
+    generator = rng or random
+    major = items.pop(generator.randrange(min(3, len(items))))
+    start = generator.randrange(len(items))
+    return [major] + items[start:] + items[:start]
 
 
 def public_list() -> list[dict]:

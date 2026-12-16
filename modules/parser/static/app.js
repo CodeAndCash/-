@@ -317,6 +317,7 @@ function fallbackCopy(text) {
 function loadMe() {
   return api("/api/me").then(function (me) {
     S.viewAs = me.view_as || "";
+    S.rasterKey = me.raster_key || "";
     S.name = me.name || "";
     S.username = me.username || "";
     S.admin = Boolean(me.is_admin);
@@ -457,6 +458,20 @@ function nicheIdeas() {
     item.services.map(function(service){return '<span>'+esc(service)+'</span>';}).join("") +
     '</div></div>';
 }
+function resultSwitch(forSearch) {
+  var selected = forSearch ? S.searchView : S.leadView;
+  return (forSearch ? '<h3>Как показать результат</h3>' : '') +
+    '<div class="result-switch" role="group" aria-label="Вид результатов">' +
+    [["list","Список","M8 6h13M8 12h13M8 18h13M3 6h.5M3 12h.5M3 18h.5"],
+     ["map","Карта","M3 5l6-3 6 3 6-3v17l-6 3-6-3-6 3z M9 2v17 M15 5v17"]].map(function(a){
+      return '<button data-act="'+(forSearch?"search-view":"lead-view")+'" data-v="'+a[0]+'" aria-pressed="'+
+        (a[0]===(selected||"list"))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+a[2]+'"/></svg>'+a[1]+'</button>';
+    }).join("") + '</div>';
+}
+function verificationNote(strict) {
+  return strict ? "Покажем только совпадения из нескольких каталогов. В небольших городах их может не быть." :
+    "Сначала сверяем несколько каталогов. Если совпадений мало, добавим карточки из одного с пометкой для проверки.";
+}
 function vSearch() {
   var rest = remaining();
   var options = countOptions(rest);
@@ -464,25 +479,25 @@ function vSearch() {
   var country = currentCountry();
   return '<section class="screen prospect-search">' + searchCover() +
     (S.noResults ? '<p class="empty-advice" role="status">Новых компаний не нашлось. ' +
-      (S.onlySocial ? 'Снимите флажок «С открытой соцсетью». Некоторые профили требуют входа.' :
+      (S.emptyNote ? esc(S.emptyNote) : S.onlySocial ? 'Снимите флажок «С открытой соцсетью». Некоторые профили требуют входа.' :
        S.onlyPhone ? 'Снимите флажок «С телефоном», чтобы увидеть компании с другими контактами.' :
-       S.flt==="none" && !S.includeSingle ? 'Нет совпадений по двум каталогам. Попробуйте соседний город или включите ручную проверку одного источника.' :
+       S.flt==="none" && S.multiOnly ? 'Попробуйте отключить строгую сверку по двум каталогам.' :
        'Попробуйте соседний город или другую нишу.' ) + '</p>' : '') +
     '<div class="geo-fields"><div><h3>Страна</h3>' + pickBtn("country",country.title,"Страна") +
     '</div><div><h3>Город</h3>' + pickBtn("city",S.city || (country.cities.length ? "Все крупные города" : "Введите город"),"Город") +
     '</div><div class="niche-control"><h3>Ниша</h3>' + pickBtn("niche", nicheTitle(S.niche) || "Выберите нишу", "Ниша") + '</div></div>' +
     (S.niche === CUSTOM_NICHE
       ? '<input id="cn" value="' + esc(S.custom) +
-        '" placeholder="Слово из названия, например шиномонтаж" maxlength="80">'
+        '" placeholder="Например, клининг, cleaning service" maxlength="80"><p class="count-tip">До пяти названий через запятую. В другой стране добавьте местное название.</p>'
       : "") +
     nicheIdeas() + searchModes() +
-    (S.flt==="none" ? '<div class="verify-option"><label><input id="include-single" type="checkbox"'+
-      (S.includeSingle?" checked":"") + '>Включить компании из одного источника</label>' +
-      '<p id="single-help">' + (S.includeSingle ? "Отметим такие карточки для ручной проверки." :
-      "Сверяем минимум два каталога. Компании с сайтом или почтой на собственном домене исключаем.") + '</p></div>' : "") +
+    (S.flt==="none" ? '<div class="verify-option"><label><input id="multi-only" type="checkbox"'+
+      (S.multiOnly?" checked":"") + '>Только два источника и больше</label>' +
+      '<p id="single-help">' + verificationNote(S.multiOnly) + '</p></div>' : "") +
     '<div class="contact-flags"><label><input type="checkbox" id="need-phone"' + (S.onlyPhone ? " checked" : "") + '>С телефоном</label>' +
     '<label><input type="checkbox" id="need-social"' + (S.onlySocial ? " checked" : "") + '>С открытой соцсетью</label></div>' +
     '<p class="count-tip" id="social-tip"' + (S.onlySocial ? "" : " hidden") + '>Оставим только те профили, которые открылись при проверке. Сверьте название и адрес перед отправкой.</p>' +
+    resultSwitch(true) +
     '<div class="batch"><h3>Сколько компаний</h3><div class="seg">' +
     (options.length
       ? options.map(function (value) {
@@ -616,10 +631,11 @@ function go() {
     flt: S.flt,
     require_phone: !!S.onlyPhone,
     require_social: !!S.onlySocial,
-    include_single: S.flt==="none" && !!S.includeSingle,
+    include_single: !S.multiOnly,
     count: count
   };
   S.noResults = false;
+  S.emptyNote = "";
   S.loading = true;
   S.shown = 3;
   S.dispFound = 0;
@@ -664,6 +680,8 @@ function go() {
                 S.searchId = found ? result.job_id : "";
                 S.filter = found ? "latest" : "all";
                 S.noResults = !found;
+                S.emptyNote = job.note || "";
+                if (found) S.leadView = S.searchView || "list";
                 stop(doneText(found, Number(job.total) || count), found ? "leads" : "search");
                 if (S.trialOffer) showTrialOffer(S.trialOffer);
               }).catch(function (error) { stop(error.message); });
@@ -836,6 +854,7 @@ function leadGuide(lead) {
   var checked = info.listing_count>=2 ? "Сверено по каталогам · "+info.listing_count :
     info.listing_count===1 ? "Один источник · нужна проверка" : "Проверьте актуальность";
   if (info.domain_checked) checked+=" · проверены домены";
+  else if (info.manual_check && info.listing_count>=2) checked+=" · проверьте домен вручную";
   var compare = '<a class="lookup" data-ext target="_blank" rel="noopener noreferrer" href="' + esc(lookup) + '">Проверить компанию в поиске ↗</a>';
   var more = info.mode === "bot" ? site : bot;
   return '<div class="evidence"><b>' + main + '</b>' + (link ? ' · <a data-ext href="' + esc(link) + '">Открыть сайт ↗</a>' : "") +
@@ -914,7 +933,7 @@ var clientPage = 16;
 function filteredLeads() {
   var query = normalizeSearch(S.clientQuery || "");
   var digits = query.replace(/\D/g,"");
-  return leads.filter(function (lead) {
+  var rows = leads.filter(function (lead) {
     var match = S.filter === "latest" ? lead.info.search_id === S.searchId : S.filter === "all" || lead.status === S.filter;
     if (!match || !query) return match;
     var fields = [lead.name, lead.niche, lead.city, lead.country, lead.c.address, lead.c.ig,
@@ -924,11 +943,17 @@ function filteredLeads() {
         return String(phone).replace(/\D/g,"").indexOf(digits) !== -1;
       }));
   });
+  if(S.filter==="latest") rows.sort(function(a,b){
+    return Number(!!a.info.manual_check)-Number(!!b.info.manual_check) ||
+      (b.info.listing_count||0)-(a.info.listing_count||0) || b.hot-a.hot;
+  });
+  return rows;
 }
 function clientCount(rows) {
   return !S.clientQuery && S.filter === "all" && S.stats.found != null ? S.stats.found : rows.length;
 }
 function clientCards(rows) {
+  if (rows.length && S.leadView==="map" && window.ClientMap) return ClientMap.shell(rows);
   var limit = S.visibleLeads || clientPage;
   if (!rows.length) {
     var text = S.clientQuery ? "По этому запросу нет совпадений" : leads.length ? "В этом фильтре пока пусто" : "Здесь появятся найденные компании";
@@ -942,22 +967,31 @@ function clientCards(rows) {
 function updateClients() {
   var rows = filteredLeads();
   $("#client-count").textContent = String(clientCount(rows));
+  if(window.ClientMap) ClientMap.destroy();
   $("#client-results").innerHTML = clientCards(rows);
+  mountMap(rows);
+}
+function mountMap(rows) {
+  if (S.tab==="leads" && S.leadView==="map" && window.ClientMap && $("#geo-canvas")) {
+    try { ClientMap.start(rows || filteredLeads(), S.rasterKey); }
+    catch (_) { ClientMap.destroy(); S.leadView="list"; render(true); toast("Карта недоступна. Показываем список."); }
+  }
 }
 function vLeads() {
   var filtered = filteredLeads();
   return '<section class="screen"><div class="top"><h2>Клиенты <small id="client-count" aria-live="polite">' +
     esc(clientCount(filtered)) + '</small></h2><button class="icon-btn" data-act="export" aria-label="Скачать Excel">' +
     ic("download") + "</button></div>" +
+    (leads.length && window.ClientMap ? resultSwitch(false) : "") +
     (leads.length ? '<input type="search" id="client-query" placeholder="Компания, город или телефон" aria-label="Поиск по клиентам" value="' + esc(S.clientQuery || "") + '">' : '') +
     hstrip("filters", (S.searchId ? [["latest", "Последний поиск"]].concat(FILTERS) : FILTERS).map(function (item) {
       return '<button class="chip ' + (S.filter === item[0] ? "on" : "") +
         '" data-act="filter" data-v="' + item[0] + '">' + item[1] + "</button>";
     }).join("")) +
-    '<div class="archive-line">' +
+    (S.leadView==='map' ? '' : '<div class="archive-line">' +
     (leads.length ? '<button data-act="archive">Очистить список</button>' : '') +
     (S.stats.archived ? '<button data-act="archive" data-v="restore">Вернуть из архива (' + Number(S.stats.archived) + ')</button>' : '') +
-    '</div>' +
+    '</div>') +
     '<div id="client-results">' + clientCards(filtered) + '</div>' +
     (leads.length >= 1000
       ? '<p class="muted small" style="text-align:center">Поиск по последним 1000 клиентам. Полный список можно выгрузить в Excel.</p>'
@@ -987,7 +1021,8 @@ function sourceNote() {
   if(used.overture) parts.push('<a data-ext href="https://docs.overturemaps.org/attribution/">Overture Maps</a>');
   if(used.wikidata) parts.push("Wikidata");
   if(used.vk) parts.push("ВКонтакте");
-  return '<p class="muted small srcnote">Данные организаций: ' + parts.join(", ") + ".</p>";
+  return '<p class="muted small srcnote">Данные организаций: ' + parts.join(", ") +
+    '. Города по данным <a data-ext href="https://www.geonames.org/export/">GeoNames</a> (выборка, <a data-ext href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).</p>';
 }
 
 function trialMini() {
@@ -1470,6 +1505,7 @@ function countUp(element, value) {
 }
 
 function render(keepScroll) {
+  if(window.ClientMap) ClientMap.destroy();
   if(isTrial() && !S.admin) {
     $("#tabs").innerHTML="";
     $("#app").innerHTML='<section class="screen"><div class="hello">Поиск клиентов</div><div class="card"><h2>Доступ для резидентов</h2><p>Поиск, контакты и готовые сообщения входят в C&amp;C Family. Сохранённые клиенты останутся в твоём аккаунте.</p><a class="primary" href="/#join">Как вступить в C&amp;C Family</a></div></section>';
@@ -1494,6 +1530,7 @@ function render(keepScroll) {
   var oldCover = $(".city-cover video");
   $("#app").innerHTML = (S.viewAs==="resident" ?
     '<div class="check-line">Просмотр · Резидент <button data-act="return-admin">В админку →</button></div>' : "") + views[S.tab]();
+  mountMap();
   if (expanded.size) document.querySelectorAll(".lead").forEach(function (card) {
     if (expanded.has(card.dataset.lead)) card.querySelector(".prep").open = true;
   });
@@ -1612,10 +1649,9 @@ function findLead(id) {
 }
 
 document.addEventListener("change", function (event) {
-  if (event.target.id === "include-single") {
-    S.includeSingle = event.target.checked;
-    $("#single-help").textContent = S.includeSingle ? "Отметим такие карточки для ручной проверки." :
-      "Сверяем минимум два каталога. Компании с сайтом или почтой на собственном домене исключаем.";
+  if (event.target.id === "multi-only") {
+    S.multiOnly = event.target.checked;
+    $("#single-help").textContent = verificationNote(S.multiOnly);
   }
   if (event.target.id === "need-phone") S.onlyPhone = event.target.checked;
   if (event.target.id === "need-social") {
@@ -1662,7 +1698,11 @@ function clickHandler(event) {
   var value = button.dataset.v;
   var id = button.dataset.id ? decodeURIComponent(button.dataset.id) : "";
 
-  if (action === "return-admin") {
+  if (action === "search-view" || action === "lead-view") {
+    if(action==="search-view") S.searchView=value;
+    else S.leadView=value;
+    render(true);
+  } else if (action === "return-admin") {
     try {sessionStorage.removeItem("cc_view_as"); sessionStorage.removeItem("cc_boot_v18");} catch (_) {}
     location.href="/#admin/more";
   } else if (action === "manual-city") {
@@ -1883,7 +1923,9 @@ document.addEventListener("input", function (event) {
   if (event.target.id === "client-query") {
     S.clientQuery = event.target.value;
     S.visibleLeads = clientPage;
-    updateClients();
+    clearTimeout(S.mapQuery);
+    if(S.leadView==="map") S.mapQuery=setTimeout(function(){if($("#client-results") && S.leadView==="map")updateClients();},300);
+    else updateClients();
     return;
   }
   if (event.target.id === "city") S.city = event.target.value;

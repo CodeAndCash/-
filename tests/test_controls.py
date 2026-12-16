@@ -89,7 +89,7 @@ def test_secondary_site_fields(tag):
 
 
 def test_merge_corroboration():
-    assert not SearchRequest(country="IE",niche=0,count=5).include_single
+    assert SearchRequest(country="IE",niche=0,count=5).include_single
     base = place(1, name="Bean & Bread", phone="+353 1 555 0111")
     assert not search([base], require_match=True)
     other = places.candidate("overture","1","Bean & Bread Ltd","Dublin","IE",53.31111,-6.26015)
@@ -115,7 +115,7 @@ def test_exact_domain_risk():
         with patch.object(loop, "getaddrinfo", AsyncMock(side_effect=socket.gaierror(socket.EAI_NONAME,"missing"))):
             assert not await site_evidence.domain_risk(name, "IE")
         with patch.object(loop, "getaddrinfo", AsyncMock(side_effect=asyncio.TimeoutError)):
-            assert await site_evidence.domain_risk(name, "IE")
+            assert await site_evidence.domain_risk(name, "IE") is None
     asyncio.run(run())
     assert site_evidence.profile_has_site('{"external_url":"https://company.example"}')
     assert not site_evidence.profile_has_site('<img src="https://cdn.example/avatar.jpg">')

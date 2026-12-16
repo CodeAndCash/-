@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import time
+from functools import lru_cache
 from pathlib import Path
 
 import aiohttp
@@ -22,15 +23,24 @@ TERMS = {
 }
 
 
-def matches(name: str, categories: str, niche: int, custom: str) -> bool:
-    text = (" " + name + " " + categories + " ").replace("_", " ").casefold()
+@lru_cache(maxsize=256)
+def _category_matcher(niche, custom):
     if niche == niches.CUSTOM:
-        return bool(custom.strip()) and custom.strip().casefold() in text
-    spec = niches.get(niche)
-    if spec.get("name") and re.search(spec["name"], name, re.I):
+        terms = niches.custom_terms(custom)[0]
+    else:
+        terms = [*niches.labels(niche), *TERMS.get(niche, ())]
+    words = "|".join(re.escape(niches.plain(t)) for t in terms if niches.plain(t))
+    return re.compile(r"(?<!\w)(?:" + (words or r"(?!)") + r")(?!\w)")
+
+
+def matches(name: str, categories: str, niche: int, custom: str) -> bool:
+    if niche != niches.CUSTOM:
+        pattern = niches.get(niche).get("name")
+        if pattern and re.search(pattern, name, re.I):
+            return True
+    elif niches.plain(custom) and niches.plain(custom) in niches.plain(name):
         return True
-    terms = [*spec["google_en"], *spec["google_ru"], *TERMS.get(niche, ())]
-    return any(re.search(r"(?<!\w)" + re.escape(t.casefold()) + r"(?!\w)", text) for t in terms if t)
+    return bool(_category_matcher(niche, custom).search(niches.plain(name+" "+categories)))
 
 
 def candidate(source, uid, name, city, country, lat, lon, *, phones=(), websites=(), socials=(),

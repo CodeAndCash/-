@@ -151,3 +151,6 @@ def validate_config() -> None:
         raise RuntimeError("API_PORT должен быть числом от 1 до 65535.")
     if not 0 <= DEFAULT_LIMIT <= 5000:
         raise RuntimeError("DEFAULT_LIMIT должен быть числом от 0 до 5000.")
+
+# Optional public browser key for 2GIS Raster Tiles (restricted to the Mini App domain).
+PUBLIC_TILE_KEY = os.getenv("DGIS_RASTER_PUBLIC_KEY", "").strip()

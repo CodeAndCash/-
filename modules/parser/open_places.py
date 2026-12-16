@@ -147,8 +147,19 @@ def decode(block, meta, index, box, country, city, niche, custom):
 
 
 async def search(session, country, city, box, niche, custom):
-    # Один декодер на процесс, остальным поискам по-прежнему доступны другие карты.
     result = []
+    try:
+        # Keep complete groups already decoded if the next region is slow.
+        async with asyncio.timeout(32):
+            await _collect(session, country, city, box, niche, custom, result)
+    except (TimeoutError, aiohttp.ClientError, OSError, asyncio.IncompleteReadError):
+        if not result:
+            raise
+    return result
+
+
+async def _collect(session, country, city, box, niche, custom, result):
+    # Один декодер на процесс, остальным поискам по-прежнему доступны другие карты.
     async with _guard:
         source = Source(session)
         groups_left = 4

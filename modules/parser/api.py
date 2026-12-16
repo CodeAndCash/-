@@ -169,6 +169,8 @@ async def api_me(x_init_data: str | None = Header(None, alias="X-Init-Data")):
         "limit": user["daily_limit"],
         "used": await db.used_today(user["id"]),
         "access": access,
+        # Browser-specific, domain-restricted Raster Tiles key. Never send provider search keys.
+        "raster_key": parser_config.PUBLIC_TILE_KEY if db.is_member(user) else "",
         "niches": niches.public_list(),
         "countries": countries.public_list(),
         "sources": [label for label, on in (
@@ -193,7 +195,7 @@ class SearchRequest(BaseModel):
     custom: str = Field(default="", max_length=80)
     require_phone: bool = False
     require_social: bool = False
-    include_single: bool = False
+    include_single: bool = True
     flt: str = Field(default="none", pattern=r"^(none|weak|both|bot|all)$")
     count: int = Field(ge=1, le=200)
 
@@ -317,6 +319,7 @@ async def _worker(
                 "geoapify", GEOAPIFY_DAILY_CREDITS, period="day", amount=credits
             )
 
+        diagnostics = {}
         async with SEARCH_SEMAPHORE:
             leads = await run_search(
                 request.country.upper(),
@@ -337,6 +340,7 @@ async def _worker(
                 require_phone=request.require_phone,
                 require_social=request.require_social,
                 require_match=not request.include_single,
+                diagnostics=diagnostics,
             )
         for lead in leads:
             lead.setdefault("info", {})["search_id"] = job_id
@@ -348,9 +352,10 @@ async def _worker(
         else:
             charged = found
             await db.adjust_usage(user_id, usage_day, charged - request.count)
+        note = "" if found else search_engine.empty_reason(diagnostics, request.require_phone, request.require_social)
         await db.job_update(
             job_id,
-            status="done",
+            status="done", error=note,
             found=found,
             checked=max(progress_state["checked"], found),
         )
@@ -358,7 +363,7 @@ async def _worker(
         if found:
             text += "\nОни уже во вкладке «Клиенты»."
         if found < request.count:
-            text += (
+            text += ("\n\n" + note) if note else (
                 "\n\nПо выбранным условиям меньше совпадений. "
                 "Попробуйте другой город или нишу."
             )
@@ -398,7 +403,8 @@ async def api_job(
         "total": job["total"],
         "found": job["found"],
         "checked": job["checked"],
-        "error": job["error"],
+        "error": job["error"] if job["status"] == "error" else "",
+        "note": job["error"] if job["status"] == "done" else "",
     }
     if job["status"] == "done" and job.get("trial"):
         fresh = await db.get_user(user["id"])
