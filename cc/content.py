@@ -89,7 +89,7 @@ def _neighbors(items: list[dict], cid: int) -> tuple[dict | None, dict | None]:
 
 async def detail(cid: int, user: dict | None) -> dict | None:
     item = await db.get_content(cid)
-    if not item or (not item["published"] and not (user and config.is_admin_user(user["id"], user.get("username")))):
+    if not item or (not item["published"] and not (user and not user.get("_view") and config.is_admin_user(user["id"], user.get("username")))):
         return None
     done = await db.done_ids(user["id"]) if user else {}
     siblings = await db.list_content(item["kind"])
@@ -120,7 +120,7 @@ async def marathon_state(uid: int, user: dict | None = None) -> dict:
     items = await db.list_content("marathon")
     done = await db.done_ids(uid) if uid else {}
     user = user or (await db.get_user(uid) if uid else None)
-    admin = bool(user) and config.is_admin_user(user["id"], user.get("username"))
+    admin = bool(user) and not user.get("_view") and config.is_admin_user(user["id"], user.get("username"))
     today = dt.datetime.now(MSK).date()
     days = []
     available = guest_ids(items)

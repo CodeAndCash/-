@@ -29,8 +29,8 @@ async def main() -> None:
     if config.PREVIEW_USER:
         from cc.recovery import prepare_snapshot
         await asyncio.to_thread(prepare_snapshot, config.DATA_DIR)
-        logging.info("CC_PREVIEW maintenance enabled")
-    from cc import access
+
+    from cc import access, maintenance
     from cc.api import app
     from cc.bot import run_bot
     from cc.tg import bot
@@ -42,12 +42,16 @@ async def main() -> None:
         asyncio.create_task(run_bot(), name="bot"),
         asyncio.create_task(access.loop("crypto", poll_crypto, 20), name="crypto"),
     }
-    if not config.PREVIEW_USER:
-        tasks.update({
-            asyncio.create_task(access.loop("abandoned", access.process_abandoned, 30), name="abandoned"),
-            asyncio.create_task(access.loop("expiry", access.process_expiry, 300), name="expiry"),
-            asyncio.create_task(access.loop("marathon", access.process_marathon, 900), name="marathon"),
-        })
+    def while_open(action):
+        async def run():
+            if not maintenance.enabled():
+                await action()
+        return run
+
+    for name, action, period in (("abandoned", access.process_abandoned, 30),
+                                 ("expiry", access.process_expiry, 300),
+                                 ("marathon", access.process_marathon, 900)):
+        tasks.add(asyncio.create_task(access.loop(name, while_open(action), period), name=name))
     main_tasks = {t for t in tasks if t.get_name() in ("server", "bot")}
     try:
         # Остановился бот или сервер (например, Railway обновляет версию) — останавливаем всё.

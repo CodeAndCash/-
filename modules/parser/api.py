@@ -99,6 +99,13 @@ async def current_user(init_data: str | None, *, guest: bool = False) -> dict:
     user = verify_init_data(init_data or "")
     if not user:
         raise HTTPException(401, "Не удалось проверить вход Telegram. Закройте и откройте приложение снова.")
+    from cc import maintenance
+    if role := maintenance.view_as.get():
+        if role == "guest" and not guest:
+            raise HTTPException(403, "Поиск доступен резидентам C&C Family.")
+        row = await db.get_user(user["id"]) or {"daily_limit": db.default_limit()}
+        return dict(row, id=user["id"], username=user.get("username"), first_name=user.get("first_name"),
+                    _view=role, approved=int(role == "resident"), is_admin=0)
     row = await db.upsert_user(user["id"], user.get("username"), user.get("first_name"))
     if row.get("banned") and row["id"] not in ADMIN_IDS:
         raise HTTPException(
@@ -109,8 +116,7 @@ async def current_user(init_data: str | None, *, guest: bool = False) -> dict:
                 "contact": CONTACT_USERNAME,
             },
         )
-    from cc.maintenance import matches
-    if matches(user["id"], user.get("username")):
+    if maintenance.enabled() and maintenance.matches(user["id"], user.get("username")):
         row = dict(row, approved=1)
     if not guest and not db.is_member(row) and not is_admin(row):
         raise HTTPException(403, "Поиск клиентов, контакты и скрипты доступны резидентам C&C Family.")
@@ -118,7 +124,7 @@ async def current_user(init_data: str | None, *, guest: bool = False) -> dict:
 
 
 def is_admin(user: dict) -> bool:
-    return bool(user["is_admin"]) or is_admin_user(user["id"], user.get("username"))
+    return not user.get("_view") and (bool(user["is_admin"]) or is_admin_user(user["id"], user.get("username")))
 
 
 def require_admin(user: dict) -> None:
@@ -143,16 +149,23 @@ async def access_info(user: dict) -> dict:
     return info
 
 
+@app.get("/api/session")
+async def active_session():
+    # The outer middleware handles maintenance without updating user records.
+    return {"ok": True}
+
+
 @app.get("/api/me")
 async def api_me(x_init_data: str | None = Header(None, alias="X-Init-Data")):
     user = await current_user(x_init_data, guest=True)
-    await db.mark_app_opened(user["id"])
+    if not user.get("_view"):
+        await db.mark_app_opened(user["id"])
     access = await access_info(user)
     return {
         "id": user["id"],
         "name": user["first_name"],
         "username": user["username"],
-        "is_admin": is_admin(user),
+        "is_admin": is_admin(user), "view_as": user.get("_view", ""),
         "limit": user["daily_limit"],
         "used": await db.used_today(user["id"]),
         "access": access,
@@ -180,6 +193,7 @@ class SearchRequest(BaseModel):
     custom: str = Field(default="", max_length=80)
     require_phone: bool = False
     require_social: bool = False
+    include_single: bool = False
     flt: str = Field(default="none", pattern=r"^(none|weak|both|bot|all)$")
     count: int = Field(ge=1, le=200)
 
@@ -322,6 +336,7 @@ async def _worker(
                 on_analyzed=db.record_analyzed,
                 require_phone=request.require_phone,
                 require_social=request.require_social,
+                require_match=not request.include_single,
             )
         for lead in leads:
             lead.setdefault("info", {})["search_id"] = job_id

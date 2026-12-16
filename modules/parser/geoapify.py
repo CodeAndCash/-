@@ -31,8 +31,9 @@ def _tags(props: dict) -> dict:
     raw = ((props.get("datasource") or {}).get("raw") or {})
     tags = {str(key): str(value) for key, value in raw.items() if isinstance(value, (str, int, float))}
     contact = props.get("contact") or {}
-    if props.get("website") and not tags.get("website"):
-        tags["website"] = str(props["website"])
+    for source in (props, contact):
+        if source.get("website"):
+            tags["website"] = ";".join(filter(None, (tags.get("website"), str(source["website"]))))
     if contact.get("phone") and not (tags.get("phone") or tags.get("contact:phone")):
         tags["phone"] = str(contact["phone"])
     if contact.get("email") and not (tags.get("email") or tags.get("contact:email")):

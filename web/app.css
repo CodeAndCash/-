@@ -942,3 +942,24 @@ img,video,.art,.logo{filter:grayscale(1)}
 #example-lead{padding:16px;border:1px solid var(--ln);border-radius:18px}
 #example-lead h3,#example-lead p{margin:0 0 10px}
 #example-lead p:last-child{margin:4px 0 0}
+
+/* Personal photos retain their own colours. */
+.ava img,.ava-btn img,.rail-profile .ava img{filter:none}
+html[data-preview] #splash{display:none}
+.family-home .join-primary{min-height:54px;padding-inline:20px;gap:12px;background:linear-gradient(112deg,#d0d0d0,#fff 40%,#ececec 72%,#cbcbcb);border:1px solid #fff;color:#101010;box-shadow:0 6px 24px #ffffff12;font-weight:750}
+.join-primary span{flex:1}
+.join-primary svg{width:20px;height:20px}
+.more-card{border:1px solid #ffffff20;background:#171717;color:#fafafa;border-radius:20px;padding:18px;margin-block:12px}
+.more-card h2{margin:0;font-size:19px}
+.more-card p,.mode-row small{display:block;color:#b9b9b9;font-size:14px;line-height:1.45;margin:6px 0 14px}
+.role-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.role-options .chip{min-height:44px;padding:5px;background:#ededed;color:#151515;font-size:14px}
+.mode-row,.role-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left}
+.mode-row{padding:14px 0;background:none;color:inherit;border-top:1px solid #ffffff18}
+.mode-row:disabled{opacity:1}
+.mode-row small{margin:4px 0 0}
+.mode-row i{width:20px;height:20px;flex-shrink:0;border:1px solid #999;border-radius:50%}
+.mode-row:disabled i{background:white;border:2px solid white;box-shadow:inset 0 0 0 4px #171717}
+.role-bar{position:sticky;top:var(--safe-top,0px);z-index:18;background:#eee;color:#171717;border-radius:16px;padding:4px 10px 4px 14px;font-size:13px;font-weight:600;margin-bottom:12px}
+.role-bar button{display:flex;color:#141414;background:transparent;min-height:40px;align-items:center;gap:6px;font-weight:700}
+.role-bar svg{width:16px;height:16px}

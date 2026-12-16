@@ -71,8 +71,8 @@ def _contacts(item: dict) -> tuple[list[str], str, dict]:
             value = str(contact.get("value") or contact.get("text") or "").strip()
             if kind == "phone" and value and value not in phones:
                 phones.append(value)
-            elif kind == "website" and not site:
-                site = _website(contact)
+            elif kind == "website":
+                site = ";".join(filter(None, (site, _website(contact) or "unknown")))
             elif kind == "email" and value:
                 extra.setdefault("email", value)
             elif kind == "telegram" and value:

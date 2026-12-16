@@ -75,6 +75,10 @@ function fallbackCopy(text, done) {
 function api(path, opts) {
   opts = opts || {};
   var headers = { "X-Init-Data": tg && tg.initData ? tg.initData : "" };
+  try {
+    var role = sessionStorage.getItem("cc_view_as");
+    if (role === "guest" || role === "resident") headers["X-CC-View"] = role;
+  } catch (_) {}
   if (opts.body && !(opts.body instanceof FormData)) {
     headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(opts.body);
@@ -85,6 +89,10 @@ function api(path, opts) {
       return r.json().catch(function () { return {}; }).then(function (data) {
         if (!r.ok) {
           var d = data.detail, msg = d;
+          if (r.status === 503 && d && d.code === "maintenance") {
+            document.body.hidden = true;
+            location.reload();
+          }
           if (d && typeof d === "object" && !Array.isArray(d)) msg = d.message;
           if (Array.isArray(d)) msg = "Проверь, что всё заполнено правильно.";
           var err = new Error(msg || "Ошибка сервера: " + r.status);
@@ -146,7 +154,7 @@ function go(hash) {
   location.hash = hash;
 }
 
-window.addEventListener("hashchange", function () { closeSheet(); render(); window.scrollTo(0, 0); });
+window.addEventListener("hashchange", function () { if(window.ccTurn && S.boot) window.ccTurn(); closeSheet(); render(); window.scrollTo(0, 0); });
 
 function updateBack() {
   if (!tg || !tg.BackButton) return;
@@ -184,6 +192,7 @@ function renderNav() {
   }).join("");
 }
 function openModule(name) {
+  if (window.ccTurn) window.ccTurn(true);
   // Парсер — отдельная страница того же приложения, вход Telegram сохраняется.
   try { sessionStorage.setItem("cc_return", location.hash || "#"); } catch (e) {}
   location.href = name === "clients" ? "/parser/#leads" : "/parser/";
@@ -636,7 +645,8 @@ function viewHome() {
   return '<div class="home-layout"><section class="view family-home"><div class="greeting"><h1>Привет, ' + esc(me().name || "друг") +
     '</h1>' + searchButton(false) + '<button class="ava-btn" data-nav="profile" aria-label="Профиль">' + avatar() +
     '</button></div>' + cover(false) +
-    '<button class="family-action" data-nav="' + action[0] + '">' + ic(action[2]) + esc(action[1]) + '</button>' +
+    (resident() ? '<button class="family-action" data-nav="' + action[0] + '">' + ic(action[2]) + esc(action[1]) + '</button>' :
+      '<button class="family-action join-primary" data-nav="join">' + ic("bolt") + '<span>' + esc(action[1]) + '</span>' + ic("arrow") + '</button>') +
     '<div class="shortcuts"><button data-nav="categories">' + ic("grid") + 'Все категории</button>' +
     '<button data-nav="course">' + ic("cap") + (resident() ? "Программа курса" : "Начать курс") + '</button>' +
     (action[0] === "@parser" ? '<button data-nav="@clients">' + ic("case") + 'Мои клиенты' :
@@ -1156,6 +1166,7 @@ function stat(v, label) { return '<div class="stat"><b>' + esc(v) + "</b><span>"
 function check(t) { return "<li>" + ic("check") + "<span>" + t + "</span></li>"; }
 
 function pay(method) {
+  if (me().view_as) {toast("Оплата отключена в режиме просмотра.");return;}
   var t = S.tariff;
   var btn = $('[data-pay="' + method + '"]');
   if (btn) btn.disabled = true;
@@ -1194,8 +1205,8 @@ document.addEventListener("mouseover", function (ev) {
 });
 
 // Онлайн: пока приложение открыто и на экране, раз в 45 секунд отмечаемся.
-function pingOnline() { if (!document.hidden && tg && tg.initData) api("/api/ping", { method: "POST" }).catch(function () {}); }
-setInterval(pingOnline, 45000);
+function pingOnline() { if (!document.hidden && tg && tg.initData && !me().view_as) api("/api/ping", { method: "POST" }).catch(function () {}); }
+setInterval(pingOnline, 20000);
 
 document.addEventListener("visibilitychange", function () {
   if (!document.hidden) pingOnline();
@@ -1241,7 +1252,50 @@ function viewNotFound() {
 
 // ---------- Админка ----------
 
-var ATABS = [["overview", "Обзор"], ["users", "Пользователи"], ["tariffs", "Тарифы"], ["content", "Материалы"], ["broadcast", "Рассылка"], ["texts", "Тексты"], ["settings", "Настройки"]];
+var ATABS = [["overview", "Обзор"], ["users", "Пользователи"], ["tariffs", "Тарифы"], ["content", "Материалы"], ["broadcast", "Рассылка"], ["texts", "Тексты"], ["settings", "Настройки"], ["more", "Ещё"]];
+
+var availabilityModes = {
+  open: ["Обычный доступ", "Все смогут войти с правами своего тарифа."],
+  update: ["Обновление продукта", "Все, кроме тебя, увидят экран «Продукт обновляется»."],
+  issues: ["Технические неполадки", "Все, кроме тебя, увидят сообщение о неполадках."]
+};
+function adminMore() {
+  var mode = me().availability;
+  return '<div class="more-card"><h2>Посмотреть как</h2><p>Проверь, что видит участник. В режиме просмотра изменения и оплата отключены.</p>' +
+    '<div class="role-options">' + [["guest","Гость"],["resident","Резидент"],["admin","Админ"]].map(function(a){
+      return '<button class="chip" data-view-as="'+a[0]+'">'+a[1]+'</button>';
+    }).join("") + '</div></div>' + (!me().owner || !availabilityModes[mode] ? "" :
+    '<div class="more-card"><h2>Доступ к продукту</h2><p>Сейчас действует режим «'+availabilityModes[mode][0]+'».</p>' +
+    Object.keys(availabilityModes).map(function(key){
+      var a=availabilityModes[key], on=mode===key;
+      return '<button class="mode-row" data-availability="'+key+'" aria-pressed="'+on+'" '+(on?"disabled":"")+'><span><b>'+a[0]+'</b><small>'+a[1]+'</small></span><i aria-hidden="true"></i></button>';
+    }).join("") + '</div>');
+}
+function viewRole(next) {
+  try {
+    sessionStorage.removeItem("cc_boot_v18");
+    sessionStorage.removeItem("cc_return");
+    if (next === "guest" || next === "resident") sessionStorage.setItem("cc_view_as",next);
+    else sessionStorage.removeItem("cc_view_as");
+  } catch (_) { toast("Для смены вида разреши хранение данных в приложении."); return; }
+  history.replaceState(null,"",location.pathname + location.search + (next==="return" ? "#admin/more" : ""));
+  location.reload();
+}
+function askMode(key) {
+  var option=availabilityModes[key];
+  sheet('<h2>'+option[0]+'</h2><p class="lead">'+option[1]+' Сроки подписок останутся прежними.</p>' +
+    '<button class="btn main" data-save-mode="'+key+'">'+(key==="open"?"Открыть доступ":"Включить заставку")+'</button>' +
+    '<button class="btn" data-dismiss>Отмена</button>');
+}
+function saveMode(button) {
+  button.disabled=true;
+  api("/api/admin/availability",{method:"PUT",body:{mode:button.dataset.saveMode,expected:me().availability}})
+    .then(function(d){
+      me().availability=d.mode;
+      try { sessionStorage.removeItem("cc_boot_v18"); } catch (_) {}
+      closeSheet(); render(); toast(availabilityModes[d.mode][0]);
+    }).catch(function(e){button.disabled=false; closeSheet(); showError(e);});
+}
 
 function viewAdmin(tab) {
   if (!isAdmin()) return viewNotFound();
@@ -1249,7 +1303,7 @@ function viewAdmin(tab) {
   if (!ATABS.some(function(x){return x[0]===tab;})) tab="overview";
   S.admin.tab = tab;
   var body = ({ overview: adminOverview, users: adminUsers, tariffs: adminTariffs, content: adminContent,
-    broadcast: adminBroadcast, texts: adminTexts, settings: adminSettings }[tab] || adminOverview)();
+    broadcast: adminBroadcast, texts: adminTexts, settings: adminSettings, more: adminMore }[tab] || adminOverview)();
   return '<section class="view control-center"><div class="panel-top"><h1>Управление</h1><button data-nav="" class="chip">В приложение</button></div><div class="atabs">'  + ATABS.map(function (t) {
     return '<button class="chip' + (t[0] === tab ? " on" : "") + '" data-go="admin/' + t[0] + '">' + t[1] + "</button>";
   }).join("") + "</div>" + body + "</section>";
@@ -1746,7 +1800,9 @@ function render() {
     case "admin": html = viewAdmin(r.arg); break;
     default: html = viewNotFound();
   }
-  $("#app").innerHTML = (!ROOTS[r.name] && !(tg && tg.BackButton) ?
+  var roleBar = me().view_as ? '<div class="role-bar"><span>Просмотр · ' + (me().view_as==="resident"?"Резидент":"Гость") +
+    '</span><button data-view-as="return">В админку '+ic("arrow")+'</button></div>' : "";
+  $("#app").innerHTML = roleBar + (!ROOTS[r.name] && !(tg && tg.BackButton) ?
     '<button class="family-back" data-back>' + ic("back") + 'Назад</button>' : "") + html;
   renderNav();
   updateBack();
@@ -1786,7 +1842,7 @@ function showError(e) {
 function reloadBoot() {
   return api("/api/bootstrap").then(function (d) {
     S.boot = d; S.cache = {};
-    try { sessionStorage.setItem("cc_boot_v17", JSON.stringify(d)); } catch (e) {}
+    try { sessionStorage.setItem("cc_boot_v18", JSON.stringify(d)); } catch (e) {}
     applyLang();
     render();
   });
@@ -1837,6 +1893,9 @@ document.addEventListener("keydown", function (ev) {
 document.addEventListener("click", function (ev) {
   var t = ev.target;
   var el;
+  if ((el=t.closest("[data-view-as]"))) { viewRole(el.dataset.viewAs); return; }
+  if ((el=t.closest("[data-availability]"))) { askMode(el.dataset.availability); return; }
+  if ((el=t.closest("[data-save-mode]"))) { saveMode(el); return; }
   if (galleryClick(t)) return;
   if ((el = t.closest("[data-fmt]"))) { editPost(el.dataset.fmt); return; }
   if (t.closest("#bc-text a, .post-screen a")) { ev.preventDefault(); return; }
@@ -2175,9 +2234,9 @@ function boot() {
   // Возврат из парсера/скриптов — показываем сразу, данные обновляем в фоне.
   var cached = null;
   try {
-    var snapshot = JSON.parse(sessionStorage.getItem("cc_boot_v17") || "null");
+    var snapshot = JSON.parse(sessionStorage.getItem("cc_boot_v18") || "null");
     if (snapshot && tg && tg.initDataUnsafe && tg.initDataUnsafe.user &&
-        snapshot.me.id === tg.initDataUnsafe.user.id) cached = snapshot;
+        !snapshot.me.view_as && !sessionStorage.getItem("cc_view_as") && snapshot.me.id === tg.initDataUnsafe.user.id) cached = snapshot;
   } catch (e) {}
   var param = startParam(), handled = false;
   try { handled = sessionStorage.getItem("cc_param") === param; sessionStorage.setItem("cc_param", param); } catch (e) {}
@@ -2193,15 +2252,17 @@ function boot() {
   } catch (e) {}
 
   var splash = $("#splash");
+  if (cached && window.ccTurn) {splash.classList.add("out");window.ccTurn(true);}
   var started = Date.now();
   var hide = function () {
-    var wait = cached ? 0 : Math.max(0, 650 - (Date.now() - started));
+    if(window.ccLoaded) window.ccLoaded();
+    var wait = cached || document.documentElement.dataset.preview ? 0 : Math.max(0, 280 - (Date.now() - started));
     setTimeout(function () { splash.classList.add("out"); }, wait);
   };
   if (cached) { S.boot = cached; applyLang(); render(); hide(); }
   api("/api/bootstrap").then(function (d) {
     S.boot = d;
-    try { sessionStorage.setItem("cc_boot_v17", JSON.stringify(d)); } catch (e) {}
+    try { sessionStorage.setItem("cc_boot_v18", JSON.stringify(d)); } catch (e) {}
     if (d.me.theme && !saved) setTheme(d.me.theme, false);
     applyLang();
     render();

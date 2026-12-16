@@ -370,6 +370,7 @@ class SocialChecker:
         self.session = session
         self.semaphore = asyncio.Semaphore(concurrency)
         self.cache: dict[tuple[str, str], bool | None] = {}
+        self.has_site = set()
 
     async def exists(self, kind: str, name: str) -> bool | None:
         key = (kind, name.lstrip("@").lower())
@@ -395,6 +396,9 @@ class SocialChecker:
                         result = False
                     elif response.status == 200:
                         body = (await response.content.read(200_000)).decode("utf-8", "ignore").lower()
+                        from .site_evidence import profile_has_site
+                        if profile_has_site(body):
+                            self.has_site.add(key)
                         if any(marker in body for marker in self.DEAD_MARKERS):
                             result = False
                         elif any(value in str(response.url).lower() for value in ("/login", "/accounts/", "/challenge", "/checkpoint")):

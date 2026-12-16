@@ -1,15 +1,17 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-mode="update">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#090909">
-<title>C&amp;C Family · Продукт обновляется</title>
+<title>C&amp;C Family</title>
+<script>document.documentElement.classList.add("checking");</script>
 <link rel="icon" href="/img/bird.svg" type="image/svg+xml">
 <style>
 @font-face{font-family:Onest;src:url(/fonts/Onest.woff?v=1) format("woff");font-weight:100 900;font-display:swap}
 :root{color-scheme:dark;background:#090909;color:#f5f5f5;font:16px/1.45 Onest,system-ui,sans-serif}
 *{box-sizing:border-box}
+.checking body{visibility:hidden}
 body{margin:0;min-height:100vh;min-height:100dvh;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;align-items:center;text-align:center;padding:calc(30px + env(safe-area-inset-top,0px)) 0 calc(32px + env(safe-area-inset-bottom,0px));background:radial-gradient(ellipse at 50% 40%,#181818,transparent 58%)}
 header{display:flex;align-items:center;gap:8px;font-size:17px;font-weight:720;letter-spacing:-.035em}
 header img{width:26px;height:26px;filter:brightness(0) invert(1)}
@@ -42,12 +44,13 @@ button{color:#111;background:#fafafa;border:0;border-radius:50px;font:inherit;fo
   <button type="button" hidden onclick="location.reload()">Попробовать ещё раз</button>
 </main>
 <footer aria-hidden="true"></footer>
+<script src="/cc/bird.js?v=1.8.0"></script>
 <script>
 (function () {
   var clip = document.querySelector("video");
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
   function animate() {
-    if (!clip.isConnected || document.hidden || (reduced && reduced.matches) ||
+    if (document.documentElement.classList.contains("checking") || !clip.isConnected || document.hidden || (reduced && reduced.matches) ||
         (navigator.connection && navigator.connection.saveData)) {
       if (!clip.paused) clip.pause();
       return;
@@ -57,21 +60,42 @@ button{color:#111;background:#fafafa;border:0;border-radius:50px;font:inherit;fo
     var play = clip.play();
     if (play) play.catch(function () {});
   }
-  animate();
+  function showGate() {
+    if(window.ccStopTurn) window.ccStopTurn();
+    document.documentElement.classList.remove("checking");
+    animate();
+    async function check() {
+      if (document.hidden) return;
+      try {
+        var res = await fetch("/api/availability", {cache:"no-store"});
+        if (res.ok && (await res.json()).mode !== document.documentElement.dataset.mode) location.reload();
+      } catch (_) {}
+    }
+    setInterval(check, 20000);
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", function(e) { if(e.persisted) check(); });
+  }
   document.addEventListener("visibilitychange", animate);
   if (reduced && reduced.addEventListener) reduced.addEventListener("change", animate);
 
   async function enter() {
     var app = window.Telegram && window.Telegram.WebApp;
-    if (!app) return;
+    if (!app) return showGate();
     try { app.ready(); app.expand(); } catch (_) {}
-    if (!app.initData) return;
+    if (!app.initData) return showGate();
+    if(window.ccTurn) {
+      // Only the neutral logo is visible until the signed response arrives.
+      window.ccTurn(true);
+      var loader = document.querySelector("canvas");
+      if(loader) loader.parentElement.style.visibility="visible";
+    }
     var url = location.pathname.indexOf("/parser") === 0 ? "/parser/" : "/";
     if (location.pathname.indexOf("/eval") === 0) history.replaceState(null, "", "/" + location.hash);
     var r = await fetch(url, {headers: {"X-Init-Data": encodeURIComponent(app.initData)}, cache: "no-store"});
     if (!r.ok) throw new Error("offline");
     if (r.headers.get("X-CC-Preview") !== "1") {
       if (r.headers.get("X-CC-Maintenance") !== "1") location.reload();
+      else showGate();
       return;
     }
     // Берём только локальный шаблон от сервера. Telegram SDK уже загружен.
@@ -82,9 +106,15 @@ button{color:#111;background:#fafafa;border:0;border-radius:50px;font:inherit;fo
     if (reduced && reduced.removeEventListener) reduced.removeEventListener("change", animate);
     if (!clip.paused) clip.pause();
     document.documentElement.dataset.theme = page.documentElement.dataset.theme || "dark";
-    document.head.replaceChildren(...page.head.childNodes);
+    var oldSplash=page.getElementById("splash");
+    if (oldSplash) oldSplash.style.display="none";
     document.body.replaceChildren(...page.body.childNodes);
+    document.head.replaceChildren(...page.head.childNodes);
+    document.documentElement.classList.remove("checking");
+    document.documentElement.dataset.preview = "1";
+    if(window.ccTurn) window.ccTurn(true);
     for (var tag of scripts) {
+      if (tag.src && tag.src.indexOf("/cc/bird.js")!==-1 && window.ccTurn) continue;
       if (tag.src && new URL(tag.src).origin !== location.origin) continue;
       var script = document.createElement("script");
       if (tag.src) {
@@ -100,8 +130,15 @@ button{color:#111;background:#fafafa;border:0;border-radius:50px;font:inherit;fo
   }
   document.addEventListener("DOMContentLoaded", function () {
     enter().catch(function () {
-      var retry = document.querySelector("button[hidden]");
-      if (retry) retry.hidden = false;
+      if(window.ccStopTurn) window.ccStopTurn();
+      document.documentElement.classList.remove("checking");
+      var retry = document.querySelector("main > button[hidden]");
+      if (retry) {
+        document.querySelector("main h1").textContent="Не удалось загрузить приложение";
+        document.querySelector("main p").textContent="Проверь соединение и попробуй снова.";
+        document.querySelector("main small").hidden=true;
+        retry.hidden = false;
+      }
       else {
         var link = document.createElement("a");
         link.href = location.href; link.textContent = "Повторить загрузку";

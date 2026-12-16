@@ -369,7 +369,18 @@ _TEMPLATES = {
 
 
 def _vars(niche: int) -> dict:
-    data = dict(_NICHE_TEXT.get(niche, _NICHE_TEXT[1]))
+    if niche in _NICHE_TEXT:
+        data = dict(_NICHE_TEXT[niche])
+    else:
+        plan = niches.OFFERS.get(niche, niches.OFFERS[niches.CUSTOM])
+        title = niches.title(niche) if niches.valid(niche) else "Услуги"
+        first, second, third = plan["services"]
+        data = _nt(f"направления «{title}»", "вашу компанию", "клиенты", "обращаются",
+                   "заняты работой", f"страницу «{first}» с короткой формой",
+                   f"Бот для задачи «{second}»", "уточнения занимают несколько сообщений",
+                   "детали заявки можно собрать за один шаг", "получать сразу заполненную заявку",
+                   f"как у вас сейчас работает услуга «{first}»", f"пример функции «{third}»",
+                   f"страницы для заявок по теме «{first}»")
     data["site_offer_cap"] = data["site_offer"][:1].upper() + data["site_offer"][1:]
     data["bot_offer_low"] = data["bot_offer"][:1].lower() + data["bot_offer"][1:]
     return data
@@ -395,7 +406,7 @@ def _niche_id(title: str) -> int:
     for key, spec in niches.NICHES.items():
         if spec["title"] == title:
             return key
-    return 1
+    return niches.CUSTOM
 
 
 def _findings(lead: dict) -> list[str]:

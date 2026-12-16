@@ -23,7 +23,7 @@ def search(rows, mode="none", status="ok", page=None, exists=True, analyze=False
                         overpass=AsyncMock(return_value=rows), analyze_site=audit), \
             patch.object(engine.analysis.TelegramChecker, "exists", AsyncMock(return_value=exists)), \
             patch.object(engine.analysis.SocialChecker, "exists", AsyncMock(return_value=exists)):
-        results = asyncio.run(engine.run_search("IE", "Dublin", 0, "", mode, 5, analyze=analyze, **filters))
+        results = asyncio.run(engine.run_search("IE", "Dublin", 0, "", mode, 5, analyze=analyze, check_domains=False, **filters))
     if mode in ("none", "all"):
         audit.assert_not_called()
     return results
@@ -107,7 +107,8 @@ def test_contact_options(state):
     assert bool(search([row], exists=state, require_social=True)) == (state is True)
     assert not search([place(1, phone="", instagram="demo_cafe")], require_phone=True)
     assert not search([place(1, phone="", telegram="@coffee_bot")])
-    assert search([place(1, phone="", email="hello@acme.test")])
+    assert search([place(1, phone="", email="testcompany@gmail.com")])
+    assert not search([place(1, email="hello@acme.test")])
     assert not search([place(1, telegram="@cc_coffee", **{"telegram:bot": "@cc_coffee_bot"})], "bot")
 
 
@@ -159,9 +160,9 @@ def test_wiki_duplicate_website_and_failure():
     with patch.object(engine.config,"WIKIDATA_ENABLED",True), patch.multiple(engine,
           geocode=AsyncMock(return_value=(53.2,-6.4,53.4,-6.1)),overpass=AsyncMock(return_value=[place(1)])):
         with patch.object(places,"wiki_search",AsyncMock(return_value=wiki)):
-            assert not asyncio.run(engine.run_search("IE","Dublin",0,"","none",2))
+            assert not asyncio.run(engine.run_search("IE","Dublin",0,"","none",2,check_domains=False))
         with patch.object(places,"wiki_search",AsyncMock(side_effect=asyncio.TimeoutError)):
-            assert len(asyncio.run(engine.run_search("IE","Dublin",0,"","none",2)))==1
+            assert len(asyncio.run(engine.run_search("IE","Dublin",0,"","none",2,check_domains=False)))==1
 
 
 def test_vk_link_expands_only_exact_community():

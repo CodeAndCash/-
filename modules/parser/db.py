@@ -847,6 +847,8 @@ async def recover_interrupted_jobs() -> None:
 # ---------- Доступ: пробный период, бан, бонусные запросы ----------
 
 def is_member(user: dict) -> bool:
+    if user.get("_view"):
+        return user["_view"] == "resident"
     return bool(user.get("approved") or user.get("is_admin") or user.get("id") in ADMIN_IDS)
 
 

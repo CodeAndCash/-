@@ -41,7 +41,8 @@ def candidate(source, uid, name, city, country, lat, lon, *, phones=(), websites
         kind, value = contacts.profile(url, country)
         if kind and value:
             found.setdefault(kind, value)
-            links.append(url)  # в том числе второй Telegram, который может оказаться ботом
+        if url:
+            links.append(url)  # Unknown domains in social fields may be a website.
     return dict(key=source + ":" + uid, source=source, source_url=source_url, name=name[:200],
                 country=country.upper(), city=city, lat=lat, lon=lon, tags={}, hours="", contacts=found,
                 address=address[:240], map=contacts.map_link(lat, lon, name, country),
@@ -111,6 +112,7 @@ def local_search(path, country, city, bbox, niche, custom):
             phones, websites, socials, emails = json.loads(data)
             row = candidate("overture", uid, name, locality or city, country, lat, lon, phones=phones,
                             websites=websites, socials=socials, email=next(iter(emails), ""), address=address)
+            row["emails"] = emails
             result.append(row)
             if len(result) >= 1500:
                 break

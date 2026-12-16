@@ -30,9 +30,9 @@ def support_button():
 
 async def maintenance_reply(message: Message) -> bool:
     u = message.from_user
-    if not config.PREVIEW_USER or (u and maintenance.matches(u.id, u.username)):
+    if not maintenance.enabled() or (u and maintenance.matches(u.id, u.username)):
         return False
-    await message.answer(maintenance.MESSAGE, reply_markup=access.keyboard([access.app_button("C&C Family")]))
+    await message.answer(maintenance.message(), reply_markup=access.keyboard([access.app_button("C&C Family")]))
     return True
 
 
@@ -49,7 +49,7 @@ async def start(message: Message, command: CommandObject | None = None) -> None:
                              reply_markup=access.keyboard([support_button()]))
         return
     await db.log_event(tg_user.id, "start", source)
-    if not config.PREVIEW_USER and not await access.channel_ok(user):
+    if not maintenance.enabled() and not await access.channel_ok(user):
         await access.send_gate(tg_user.id)
         return
     await send_welcome(tg_user.id)
@@ -65,8 +65,8 @@ async def send_welcome(uid: int) -> None:
 
 @main_router.callback_query(F.data == "gate:check")
 async def gate_check(query: CallbackQuery) -> None:
-    if config.PREVIEW_USER and not maintenance.matches(query.from_user.id, query.from_user.username):
-        await query.answer(maintenance.MESSAGE, show_alert=True)
+    if maintenance.enabled() and not maintenance.matches(query.from_user.id, query.from_user.username):
+        await query.answer(maintenance.message(), show_alert=True)
         return
     user = await db.get_user(query.from_user.id) or await db.upsert_user(
         query.from_user.id, query.from_user.username, query.from_user.first_name, query.from_user.last_name)
@@ -81,8 +81,8 @@ async def gate_check(query: CallbackQuery) -> None:
 
 @main_router.pre_checkout_query(F.invoice_payload.startswith("cc:"))
 async def pre_checkout(query: PreCheckoutQuery) -> None:
-    if config.PREVIEW_USER and not maintenance.matches(query.from_user.id, query.from_user.username):
-        await query.answer(ok=False, error_message=maintenance.MESSAGE)
+    if maintenance.enabled() and not maintenance.matches(query.from_user.id, query.from_user.username):
+        await query.answer(ok=False, error_message=maintenance.message())
         return
     payment = await payments.payment_from_payload(query.invoice_payload)
     ok = bool(
@@ -165,7 +165,7 @@ async def join_request(request: ChatJoinRequest) -> None:
     ctype = getattr(request.chat, "type", "supergroup")
     ctype = getattr(ctype, "value", ctype)
     u = request.from_user
-    if config.PREVIEW_USER and not maintenance.matches(u.id, u.username):
+    if maintenance.enabled() and not maintenance.matches(u.id, u.username):
         # Оставляем заявку на рассмотрении, не рассылаем приглашения во время обновления.
         return
     user = await db.upsert_user(u.id, u.username, u.first_name, u.last_name)
@@ -248,7 +248,7 @@ async def fallback(message: Message) -> None:
     tg_user = message.from_user
     if tg_user:
         user = await db.upsert_user(tg_user.id, tg_user.username, tg_user.first_name, tg_user.last_name, started=True)
-        if not config.PREVIEW_USER and not await access.channel_ok(user):
+        if not maintenance.enabled() and not await access.channel_ok(user):
             await access.send_gate(tg_user.id)
             return
     markup = access.keyboard([access.app_button("Открыть C&C")], [support_button()])

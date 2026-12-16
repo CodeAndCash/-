@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from .services import ADDITIONAL, OFFERS
+
 CUSTOM = 5
 
 # Ключи OSM, у которых бывают организации. Поиск по названию ограничен ими,
@@ -208,6 +210,10 @@ ORDER = [0, 1, 6, 2, 3, 4, 7, 8, 11, 12, 15, 20, 19, 21, 28, 26, 25, 23, 9, 10,
          30, 16, 13, 14, 18, 17, 22, 24, 27, 29, 31, 32, 33, 34, 35]
 
 
+NICHES.update(ADDITIONAL)
+ORDER.extend(ADDITIONAL)
+
+
 def get(niche: int) -> dict:
     return NICHES.get(niche, NICHES[0])
 
@@ -223,6 +229,6 @@ def valid(niche: int) -> bool:
 
 
 def public_list() -> list[dict]:
-    items = [{"id": key, "title": NICHES[key]["title"], "short": NICHES[key]["short"]} for key in ORDER]
-    items.append({"id": CUSTOM, "title": "Своя ниша", "short": "Своя"})
+    items = [{"id": key, "title": NICHES[key]["title"], "short": NICHES[key]["short"], **OFFERS[key]} for key in ORDER]
+    items.append({"id": CUSTOM, "title": "Своя ниша", "short": "Своя", **OFFERS[CUSTOM]})
     return items

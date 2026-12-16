@@ -42,6 +42,8 @@ async def lifespan(_app: FastAPI):
     from .content_seed import ITEMS, RETIRED
 
     await db.init()
+    saved = await db.get_setting(maintenance.MODE_KEY, "update")
+    maintenance.mode = saved if saved in ("open", "issues", "update") else "update"
     added = await db.seed_content(ITEMS, RETIRED)
     if added:
         log.info("Добавлено стартовых материалов: %s", added)
@@ -60,7 +62,24 @@ app = FastAPI(title="C&C Family", docs_url=None, redoc_url=None, openapi_url=Non
 @app.middleware("http")
 async def headers(request: Request, call_next):
     path = request.scope["path"]
-    if config.PREVIEW_USER:
+    role = request.headers.get("X-CC-View", "")
+    if role in ("guest", "resident") and "/api/" in path and path not in maintenance.WEBHOOKS:
+        tg = verify_init_data(request.headers.get("X-Init-Data", ""))
+        if tg and config.is_admin_user(tg["id"], tg.get("username")):
+            if request.method not in ("GET", "HEAD"):
+                return JSONResponse({"detail": "Режим просмотра. Вернись в админку, чтобы внести изменения."},
+                                    status_code=403)
+            token = maintenance.view_as.set(role)
+            try:
+                return await dispatch(request, call_next)
+            finally:
+                maintenance.view_as.reset(token)
+    return await dispatch(request, call_next)
+
+
+async def dispatch(request: Request, call_next):
+    path = request.scope["path"]
+    if maintenance.enabled():
         if not config.EVALUATION_ENABLED and re.match(r"^/(?:eval/api|api/eval|api/admin/works)(?:/|$)", path):
             return JSONResponse({"detail": "Раздел закрыт."}, status_code=404)
         return await maintenance.preview(request, call_next)
@@ -87,18 +106,21 @@ async def current_user(init_data: str | None) -> dict:
     tg_user = verify_init_data(init_data or "")
     if not tg_user:
         raise HTTPException(401, "Не удалось проверить вход Telegram. Закрой приложение и открой снова.")
+    if role := maintenance.view_as.get():
+        original = await db.get_user(tg_user["id"]) or {}
+        return dict(original, **tg_user, _view=role, access_forever=0, access_until=0, tariff="", group_member=0)
     user = await db.upsert_user(tg_user["id"], tg_user.get("username"), tg_user.get("first_name"),
                                 tg_user.get("last_name"), tg_user.get("photo_url"))
     if user.get("banned") and not is_admin(user):
         raise HTTPException(403, {"code": "banned", "message": "Доступ закрыт. Если это ошибка, напиши в поддержку.",
                                   "support": config.SUPPORT_USERNAME})
-    if maintenance.matches(tg_user["id"], tg_user.get("username")):
+    if maintenance.enabled() and maintenance.matches(tg_user["id"], tg_user.get("username")):
         user["_preview"] = True
     return user
 
 
 def is_admin(user: dict) -> bool:
-    return config.is_admin_user(user["id"], user.get("username"))
+    return not user.get("_view") and config.is_admin_user(user["id"], user.get("username"))
 
 
 async def admin_user(init_data: str | None) -> dict:
@@ -109,6 +131,33 @@ async def admin_user(init_data: str | None) -> dict:
 
 
 InitData = Header(None, alias="X-Init-Data")
+
+
+@app.get("/api/availability")
+async def availability():
+    return {"mode": maintenance.mode if maintenance.enabled() else "open"}
+
+
+class AvailabilityUpdate(BaseModel):
+    mode: str = Field(pattern=r"^(open|update|issues)$")
+    expected: str = Field(pattern=r"^(open|update|issues)$")
+
+
+def owner(user: dict) -> bool:
+    return is_admin(user) and maintenance.matches(user["id"], user.get("username"))
+
+
+@app.put("/api/admin/availability")
+async def set_availability(body: AvailabilityUpdate, x_init_data: str | None = InitData):
+    user = await admin_user(x_init_data)
+    if not owner(user):
+        raise HTTPException(403, "Только владелец может менять доступ.")
+    async with maintenance.change_lock:
+        if body.expected != maintenance.mode:
+            raise HTTPException(409, "Режим уже изменился. Обнови страницу.")
+        await db.set_setting(maintenance.MODE_KEY, body.mode)
+        maintenance.mode = body.mode
+    return {"mode": body.mode}
 
 
 def access_info(user: dict) -> dict:
@@ -147,23 +196,26 @@ async def module_counts() -> dict:
 @app.get("/api/bootstrap")
 async def bootstrap(x_init_data: str | None = InitData):
     user = await current_user(x_init_data)
-    if config.GROUP_ID and not user.get("_preview") and not db.has_paid_access(user):
+    if config.GROUP_ID and not user.get("_view") and not user.get("_preview") and not db.has_paid_access(user):
         try:
             user = await asyncio.wait_for(access.refresh_group(user), timeout=3)
         except asyncio.TimeoutError:
             pass
-    await db.log_event(user["id"], "open")
+    if not user.get("_view"):
+        await db.log_event(user["id"], "open")
     gate = None
-    if not user.get("_preview") and not await access.channel_ok(user):
+    if not user.get("_view") and not user.get("_preview") and not owner(user) and not await access.channel_ok(user):
         gate = {"link": config.CHANNEL_LINK, "name": config.CHANNEL_NAME}
     from modules.parser import db as parser_db
-    parser_user = {} if db.is_resident(user) else (await parser_db.get_user(user["id"]) or {})
+    parser_user = {} if user.get("_view") or db.is_resident(user) else (await parser_db.get_user(user["id"]) or {})
     parser_access = db.is_resident(user) or (parser_db.is_member(parser_user) and not parser_user.get("banned"))
     lessons = await content.listing("lesson", user)
     reviews = [{"name": r["title"], "role": r["subtitle"], "text": r["body"]}
                for r in await db.list_content("review")]
     return {
         "me": {
+            "view_as": user.get("_view", ""), "owner": owner(user),
+            "availability": maintenance.mode if owner(user) else None,
             "id": user["id"], "name": user.get("first_name") or user.get("username") or "друг",
             "last_name": user.get("last_name") or "", "username": user.get("username") or "",
             "photo": user.get("photo_url") or "", "notify": bool(user.get("notify")), "theme": user.get("theme") or "",

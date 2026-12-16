@@ -74,7 +74,7 @@ class Source:
         self.remaining -= n
         headers = {"Range": f"bytes={start}-{end-1}", "User-Agent": config.USER_AGENT, "Accept-Encoding": "identity"}
         async with self.session.get(url, headers=headers, allow_redirects=False,
-                                    timeout=aiohttp.ClientTimeout(total=10)) as r:
+                                    timeout=aiohttp.ClientTimeout(total=16)) as r:
             if r.status != 206 or r.headers.get("Content-Range") != f"bytes {start}-{end-1}/{size}":
                 raise ValueError("Источник не подтвердил частичную загрузку")
             data = await r.content.readexactly(n)
@@ -140,6 +140,7 @@ def decode(block, meta, index, box, country, city, niche, custom):
                           country, y, x, phones=row.get("phones") or [], websites=row.get("websites") or [],
                           socials=row.get("socials") or [], email=(row.get("emails") or [""])[0],
                           address=address.get("freeform") or ""))
+            result[-1]["emails"] = row.get("emails") or []
             if len(result) >= 800:
                 return result
     return result
@@ -147,8 +148,6 @@ def decode(block, meta, index, box, country, city, niche, custom):
 
 async def search(session, country, city, box, niche, custom):
     # Один декодер на процесс, остальным поискам по-прежнему доступны другие карты.
-    if _guard.locked():
-        return []
     result = []
     async with _guard:
         source = Source(session)
@@ -168,7 +167,12 @@ async def search(session, country, city, box, niche, custom):
             for _, index, start, end in groups[:groups_left]:
                 if end-start > source.remaining and result:
                     break
-                data = await source.block(region, start, end)
+                try:
+                    data = await source.block(region, start, end)
+                except (aiohttp.ClientError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
+                    if result:
+                        return result
+                    raise
                 part = await asyncio.to_thread(decode, Block(start, data, size), meta, index, box,
                                                country, city, niche, custom)
                 result.extend(part)

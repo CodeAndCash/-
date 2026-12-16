@@ -1,13 +1,15 @@
 """Закрытый просмотр мини-приложения. Права администратора остаются штатными."""
 from __future__ import annotations
 
+import asyncio
+from contextvars import ContextVar
 import hashlib
 import hmac
 import re
 import time
 
 from fastapi import Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from . import config
 from .auth import verify_init_data
@@ -16,9 +18,26 @@ MESSAGE = "Продукт обновляется\nПросим прощения\
 WEB = config.ROOT_DIR / "web"
 DOCUMENTS = {"/", "/index.html", "/parser/", "/parser/index.html"}
 WEBHOOKS = {"/api/pay/crypto", "/api/pay/xrocket", "/api/pay/tribute"}
-ASSETS = {"/app.css", "/app.js", "/icons.js", "/i18n.js", "/cc/embed.js", "/cc/embed.css",
+ASSETS = {"/app.css", "/app.js", "/icons.js", "/i18n.js", "/cc/embed.js", "/cc/bird.js", "/cc/embed.css",
           "/parser/app.js", "/img/bird.svg", "/fonts/Onest.woff"}
 PRIVATE = {"Cache-Control": "private, no-store", "Vary": "X-Init-Data"}
+
+
+# One ASGI worker shares the mode with polling and scheduled tasks.
+MODE_KEY = "family_availability_v1"
+mode = "update"
+change_lock = asyncio.Lock()
+view_as = ContextVar("cc_view_as", default="")
+
+
+def enabled() -> bool:
+    return bool(config.PREVIEW_USER and mode != "open")
+
+
+def message() -> str:
+    if mode == "issues":
+        return "Технические неполадки\nПросим прощения\nУже исправляем. Попробуй чуть позже."
+    return MESSAGE
 
 
 def matches(uid: int, username: str | None) -> bool:
@@ -46,7 +65,7 @@ def _file_allowed(request: Request) -> bool:
 async def preview(request: Request, call_next):
     path = request.scope["path"]
     read = request.method in ("GET", "HEAD")
-    if path == "/healthz" or path in WEBHOOKS:
+    if path in ("/healthz", "/api/availability") or path in WEBHOOKS:
         return await call_next(request)
     if read and path == "/parser":
         return RedirectResponse("/parser/", headers=PRIVATE)
@@ -62,9 +81,14 @@ async def preview(request: Request, call_next):
     authorized = user and matches(user["id"], user.get("username"))
     if not authorized:
         if read and (path in DOCUMENTS or path.startswith("/eval/") or path == "/eval"):
-            return FileResponse(WEB / "updating.html", media_type="text/html",
+            html = (WEB / "updating.html").read_text(encoding="utf-8")
+            if mode == "issues":
+                html = html.replace("Продукт обновляется", "Технические неполадки").replace(
+                    "(скоро будет сладость)", "Уже исправляем. Попробуй чуть позже.").replace(
+                    'data-mode="update"', 'data-mode="issues"')
+            return HTMLResponse(html,
                                 headers={**PRIVATE, "X-CC-Maintenance": "1"})
-        return JSONResponse({"detail": {"code": "maintenance", "message": MESSAGE}},
+        return JSONResponse({"detail": {"code": "maintenance", "message": message()}},
                             status_code=503, headers=PRIVATE)
 
     if not config.EVALUATION_ENABLED and (path == "/eval" or path.startswith("/eval/")):
