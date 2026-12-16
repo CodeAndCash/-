@@ -11,10 +11,10 @@ TEXTS: dict[str, dict] = {
         "hint": "Картинка «Добро пожаловать» и кнопка «Открыть C&C Family» добавятся сами.",
         "text": (
             "Привет) Это бот <b>C&amp;C Family</b>: приложение про вайбкодинг и нейросети. "
-            "Куча бесплатных материалов и закрытая приватка для резидентов.\n\n"
+            "Курс, практика и поиск клиентов в одном приложении.\n\n"
             "Внутри: курс по вайбкодингу с нуля, 100 промптов, скиллы и плагины для Claude и Codex, "
-            "парсер клиентов со скриптами, оценка твоих работ и чат резидентов.\n\n"
-            "Начни с бесплатного FreeBot-марафона: за 1–2 дня соберёшь первый сайт, бота или дашборд. Жми кнопку и заходи)"
+            "парсер клиентов со скриптами и чат резидентов.\n\n"
+            "Попробуй первый урок и первое задание марафона бесплатно."
         ),
     },
     "fallback": {
@@ -57,7 +57,7 @@ TEXTS: dict[str, dict] = {
         "hint": "",
         "text": (
             "Доступ к C&amp;C Family закончился, поэтому бот убрал тебя из закрытой группы.\n\n"
-            "Бесплатные уроки и марафон остаются. Вернуться можно в любой момент: тарифы в приложении."
+            "Первый урок и первое задание остаются. Вернуться можно в любой момент: тарифы в приложении."
         ),
     },
     "new_post": {
@@ -89,7 +89,6 @@ DEFAULT_TARIFFS: list[dict] = [
             "Весь курс: от первого промпта до сайта, за который платят",
             "Скиллы, плагины и 100 промптов, включая авторские C&C",
             "Парсер клиентов без пробных лимитов и скрипты переписки",
-            "Оценка твоих работ от команды",
             "Закрытая группа и чат резидентов",
         ],
         "note": "",
@@ -167,6 +166,50 @@ def telegram_html(text: str) -> str:
     out.append(escaped[pos:])
     out.extend(f"</{tag}>" for tag in reversed(stack))
     return "".join(out).strip()
+
+
+def post_html(raw: str) -> str:
+    """Различаем текст, набранный с угловыми скобками, и разметку редактора."""
+    from html.parser import HTMLParser
+    from urllib.parse import urlsplit
+
+    class PostParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.out = []
+            self.stack = []
+            self.has_text = False
+
+        def handle_data(self, data):
+            self.has_text |= bool(data.strip())
+            self.out.append(html.escape(data, quote=False))
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("b", "i", "s", "u"):
+                self.out.append(f"<{tag}>")
+            elif tag == "a" and "a" not in self.stack:
+                href = dict(attrs).get("href") or ""
+                try:
+                    url = urlsplit(href)
+                    if url.scheme not in ("http", "https") or not url.hostname or any(c.isspace() for c in href):
+                        return
+                except ValueError:
+                    return
+                self.out.append(f'<a href="{html.escape(href, quote=True)}">')
+            else:
+                return
+            self.stack.append(tag)
+
+        def handle_endtag(self, tag):
+            if self.stack and self.stack[-1] == tag:
+                self.out.append(f"</{self.stack.pop()}>")
+
+    parser = PostParser()
+    parser.feed(raw)
+    parser.close()
+    if not parser.has_text:
+        return ""
+    return "".join(parser.out + [f"</{tag}>" for tag in reversed(parser.stack)]).strip()
 
 
 def plain_len(text: str) -> int:

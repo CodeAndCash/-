@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT))
 TOKEN = "123456:TEST_TOKEN_for_tests_only"
 ADMIN_ID = 111
 os.environ.update({
+    "CC_PREVIEW_USER": "", "PARSER_APIS": "", "PARSER_OVERTURE": "0", "PARSER_WIKIDATA": "0",
     "BOT_TOKEN": TOKEN,
     "ADMIN_IDS": f"{ADMIN_ID}, @boss_admin",
     "DATA_DIR": tempfile.mkdtemp(prefix="cc-test-"),

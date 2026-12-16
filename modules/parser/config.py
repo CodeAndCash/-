@@ -60,23 +60,29 @@ OVERPASS_URL = os.getenv(
 NOMINATIM_URL = os.getenv(
     "NOMINATIM_URL", "https://nominatim.openstreetmap.org/search"
 ).strip()
-CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "you@example.com").strip()
-GOOGLE_PLACES_API_KEY = os.getenv("GOOGLE_PLACES_API_KEY", "").strip()
+CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip() or ("https://t.me/" + _cc.BOT_USERNAME)
+# Старые ключи могут иметь тарификацию. Подключать только явно выбранные сервисы.
+ENABLED_APIS = {x.strip().lower() for x in os.getenv("PARSER_APIS", "").split(",")}
+WIKIDATA_ENABLED = os.getenv("PARSER_WIKIDATA", "1").strip() == "1"
+OVERTURE_CLOUD = os.getenv("PARSER_OVERTURE", "1").strip() == "1"
+OVERTURE_DB = _cc.DATA_DIR / "overture.sqlite"
+VK_SERVICE_TOKEN = os.getenv("VK_SERVICE_TOKEN", "").strip() if "vk" in ENABLED_APIS else ""
+GOOGLE_PLACES_API_KEY = os.getenv("GOOGLE_PLACES_API_KEY", "").strip() if "google" in ENABLED_APIS else ""
 GOOGLE_MAX_PAGES = _int("GOOGLE_MAX_PAGES", 3, 1, 3)
 GOOGLE_MONTHLY_LIMIT = _int("GOOGLE_MONTHLY_LIMIT", 1000, 0, 10_000_000)
 
 # 2ГИС Places API: ключ на dev.2gis.ru (демо-ключ или платный тариф с доступом к контактам).
-DGIS_API_KEY = os.getenv("DGIS_API_KEY", "").strip()
+DGIS_API_KEY = os.getenv("DGIS_API_KEY", "").strip() if "dgis" in ENABLED_APIS else ""
 DGIS_MONTHLY_LIMIT = _int("DGIS_MONTHLY_LIMIT", 5000, 0, 10_000_000)
 DGIS_PAGE_SIZE = _int("DGIS_PAGE_SIZE", 10, 1, 50)
 DGIS_MAX_PAGES = _int("DGIS_MAX_PAGES", 3, 1, 5)
 
 # Geoapify Places: бесплатный тариф 3000 кредитов в день, карта не нужна.
-GEOAPIFY_API_KEY = os.getenv("GEOAPIFY_API_KEY", "").strip()
+GEOAPIFY_API_KEY = os.getenv("GEOAPIFY_API_KEY", "").strip() if "geoapify" in ENABLED_APIS else ""
 GEOAPIFY_DAILY_CREDITS = _int("GEOAPIFY_DAILY_CREDITS", 2500, 0, 100000)
 
 # Нейросеть для скриптов: Google Gemini API (бесплатный уровень, ключ без карты).
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip() if "ai" in ENABLED_APIS else ""
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
 
 # Любая нейросеть с OpenAI-совместимым API: DeepSeek (платно, копейки), Groq и
@@ -89,7 +95,7 @@ AI_PRESETS = {
     "openai": ("https://api.openai.com/v1", "gpt-4o-mini"),
 }
 AI_PROVIDER = os.getenv("AI_PROVIDER", "").strip().lower()
-AI_API_KEY = os.getenv("AI_API_KEY", "").strip()
+AI_API_KEY = os.getenv("AI_API_KEY", "").strip() if "ai" in ENABLED_APIS else ""
 _preset = AI_PRESETS.get(AI_PROVIDER, AI_PRESETS["deepseek"])
 AI_BASE_URL = (os.getenv("AI_BASE_URL", "").strip() or _preset[0]).rstrip("/")
 AI_MODEL = os.getenv("AI_MODEL", "").strip() or _preset[1]
@@ -97,10 +103,8 @@ AI_ENABLED = bool(AI_API_KEY or GEMINI_API_KEY)
 AI_DAILY_LIMIT = _int("AI_DAILY_LIMIT", 900, 0, 100000)
 AI_USER_DAILY_LIMIT = _int("AI_USER_DAILY_LIMIT", 30, 0, 1000)
 
-# Проверка сайтов, Telegram и соцсетей бизнеса. По решению владельца выключена:
-# выдаём бизнесы с телефоном и карточкой на карте, участник сам смотрит детали.
-ANALYZE_SITES = os.getenv("ANALYZE_SITES", "0").strip().lower() in ("1", "true", "yes")
-
+# В строгом режиме парсер исключает известные сайты без их загрузки.
+# Анализ страниц нужен для фильтров «Без бота» и «Слабый сайт».
 # Пробный доступ: у каждого нового пользователя TRIAL_SEARCHES поисков по TRIAL_LEADS лидов.
 TRIAL_SEARCHES = _int("TRIAL_SEARCHES", 1, 0, 100)
 TRIAL_LEADS = _int("TRIAL_LEADS", 10, 1, 200)

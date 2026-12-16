@@ -12,7 +12,7 @@ import logging
 import aiohttp
 from selectolax.parser import HTMLParser
 
-from . import analysis
+from . import analysis, config, places, open_places
 from . import contacts as cn
 from . import countries
 from . import dgis
@@ -20,7 +20,6 @@ from . import geoapify
 from . import google_places
 from . import niches
 from .config import (
-    ANALYZE_SITES,
     DGIS_API_KEY,
     DGIS_MAX_PAGES,
     DGIS_PAGE_SIZE,
@@ -320,6 +319,10 @@ async def _overpass_round(session: aiohttp.ClientSession, query: str) -> list[di
 
 def extract_contacts(tags: dict, country: str = "") -> dict:
     contacts = {}
+    for key, tag in (("tt", "tiktok"), ("li", "linkedin")):
+        handle = cn.extra_profile(key, tags.get("contact:" + tag) or tags.get(tag))
+        if handle:
+            contacts[key] = handle
     tg = cn.telegram(tags.get("contact:telegram") or tags.get("telegram"))
     if tg:
         contacts["tg"] = tg
@@ -501,7 +504,11 @@ def extract_site_contacts(body: str, page_url: str, country: str = "") -> dict:
             continue
         if host.startswith("www."):
             host = host[4:]
-        if host in {"t.me", "telegram.me", "telegram.dog"}:
+        if host in {"linkedin.com", "tiktok.com", "m.tiktok.com"}:
+            key, value = cn.profile(absolute, country)
+            if value:
+                result.setdefault(key, value)
+        elif host in {"t.me", "telegram.me", "telegram.dog"}:
             value = cn.telegram(absolute)
             if value:
                 result.setdefault("tg", value)
@@ -576,7 +583,7 @@ async def analyze_site(session: aiohttp.ClientSession, url: str, country: str = 
     has_reach = page_contacts.get("phone") or any(
         page_contacts.get(key) for key in ("tg", "wa", "vk", "vkg", "ig")
     )
-    if not has_reach:
+    if not has_reach or not checks.get("tg_bot"):
         contact_url = analysis.contact_page_url(checks["links"], final_url)
         if contact_url:
             try:
@@ -777,7 +784,8 @@ async def _dgis_candidates(session, country, city, niche, custom, bbox, budget, 
 
 
 def _source_title(source: str) -> str:
-    return {"osm": "OpenStreetMap", "geoapify": "Geoapify (данные OpenStreetMap)",
+    return {"wikidata":"Wikidata", "overture":"Overture Maps", "vk":"ВКонтакте",
+            "osm": "OpenStreetMap", "geoapify": "Geoapify (данные OpenStreetMap)",
             "google": "Google Maps", "dgis": "2ГИС"}.get(source, source)
 
 
@@ -808,7 +816,7 @@ def _merge_into(winner: dict, other: dict) -> None:
             if part and part not in phones:
                 phones.append(part)
         winner["phone_raw"] = ";".join(phones)
-    for field in ("url_raw", "address", "hours", "map", "lat", "lon"):
+    for field in ("url_raw", "address", "hours", "map", "lat", "lon", "unclear_site", "bot_link", "excluded"):
         if not winner.get(field) and other.get(field):
             winner[field] = other[field]
     if other.get("rating") and (other.get("reviews") or 0) > (winner.get("reviews") or 0):
@@ -877,12 +885,52 @@ def _sources_info(candidate: dict) -> list[dict]:
 
 
 MODE_SITES = {
-    "none": {"none", "broken"},
-    "weak": {"weak"},
-    "both": {"none", "broken", "weak"},
-    "bot": {"ok"},
-    "all": {"none", "broken", "weak", "ok"},
+    "none": {"none"},
+    "weak": {"weak", "broken"},
+    "both": {"none"},
+    "bot": {"ok", "weak", "none"},
 }
+
+
+def _prepare_links(item: dict, country: str) -> None:
+    tags = item.get("tags") or {}
+    fields = [item.get("url_raw"), tags.get("website"), tags.get("contact:website"), tags.get("url")]
+    contacts = cn.clean_contacts(item.get("contacts"), country)
+    site = ""
+    for raw in (tags.get("contact:telegram"), tags.get("telegram"), tags.get("telegram:bot")):
+        name = cn.telegram(raw)
+        if name and analysis.is_bot_name(name):
+            item["bot_link"] = name
+    for field in fields:
+        for link in str(field or "").split(";"):
+            link = link.strip()
+            if link.lower() in ("", "no", "none", "-"):
+                continue
+            key, value = cn.profile(link, country)
+            if key and value:
+                contacts.setdefault(key, value)
+                if key == "tg" and analysis.is_bot_name(value):
+                    item["bot_link"] = value
+            elif not key:
+                normalized = normalize_url(link)
+                site = site or normalized
+                if not normalized:
+                    item["unclear_site"] = True
+            else:
+                item["unclear_site"] = True
+    if contacts.get("tg") and analysis.is_bot_name(contacts["tg"]):
+        item["bot_link"] = contacts["tg"]
+    item.update(contacts=contacts, url_raw=site)
+
+
+def _possible(item: dict, mode: str) -> bool:
+    if item.get("unclear_site"):
+        return False
+    if mode == "bot":
+        return not item.get("bot_link")
+    if mode in ("none", "both"):
+        return not item.get("url_raw")
+    return mode != "weak" or bool(item.get("url_raw"))
 
 
 async def _report(callback, *args) -> None:
@@ -911,19 +959,19 @@ async def run_search(
     geo_budget=None,
     on_source_error=None,
     on_analyzed=None,
-    analyze: bool | None = None,
+    analyze: bool | None = None,  # совместимость со старым вызовом, фильтр всегда действует
+    require_phone: bool = False,
+    require_social: bool = False,
 ) -> list[dict]:
-    """Ищет организации. mode: none (нет сайта), weak (слабый сайт), both (нет или слабый),
-    bot (нормальный сайт без бота) или all.
+    """Проверяем тип предложения после объединения всех сведений о компании.
 
-    Источники изолированы: если один не работает, поиск продолжается по остальным.
-    В выдачу попадают только проверенные организации, с которыми можно связаться,
-    которых нет у других пользователей (exclude_tokens) и которые подходят под режим."""
+    Для старых версий клиента, отправляющих all, применяем строгий режим.
+    Фильтры bot, weak и both сами запрашивают анализ страниц с известным URL.
+    """
     country = country.upper()
-    if analyze is None:
-        analyze = ANALYZE_SITES
-    # Без проверки сайтов выдаём все найденные бизнесы: участник сам смотрит карточку на карте.
-    allowed_sites = MODE_SITES.get(mode, MODE_SITES["both"]) if analyze else MODE_SITES["all"]
+    if mode == "both" or mode not in MODE_SITES:
+        mode = "none"
+    allowed_sites = MODE_SITES[mode]
     taken = set() if callable(exclude_tokens) else set(exclude_tokens or ())
     checked = 0
     connector = aiohttp.TCPConnector(limit=12, resolver=PublicResolver())
@@ -936,36 +984,37 @@ async def run_search(
         need_more = count * 3
         # Без города обходим несколько городов и набираем запас побольше.
         target = need_more if city else need_more * 2
-        known_keys: set[str] = set()
+        known_keys: dict[str, dict] = {}
 
         def add(items: list[dict]) -> None:
             for item in items:
-                if item["key"] not in known_keys:
-                    known_keys.add(item["key"])
+                _prepare_links(item, country)
+                if exclude_keys and item["key"] in exclude_keys:
+                    item["excluded"] = True
+                if item["key"] in known_keys:
+                    _merge_into(known_keys[item["key"]], item)
+                else:
+                    known_keys[item["key"]] = item
                     candidates.append(item)
-
-        async def free_count() -> int:
-            """Сколько собранных бизнесов с телефоном реально можно выдать: не у этого
-            участника и не закреплены за другими."""
-            pool = [
-                item for item in candidates
-                if item.get("phone_raw") and not (exclude_keys and item["key"] in exclude_keys)
-            ]
-            token_sets = [claim_tokens(_identity(item, country, city)) for item in pool]
-            if callable(exclude_tokens):
-                busy = await exclude_tokens(set().union(*token_sets)) if token_sets else set()
-            else:
-                busy = set(exclude_tokens or ())
-            return sum(1 for tokens in token_sets if not (tokens & busy))
 
         def useful_count() -> int:
             return sum(
                 1 for item in candidates
-                if not (exclude_keys and item["key"] in exclude_keys)
+                if _possible(item, mode) and not (exclude_keys and item["key"] in exclude_keys)
+                and (not require_phone or item.get("phone_raw"))
+                and (not require_social or any(item.get("contacts", {}).get(k) for k in ("tg","vk","vkg","ig","fb","tt","li")))
                 and (item.get("phone_raw") or item.get("contacts"))
             )
 
-        async def collect_area(area_city: str, bbox) -> None:
+        async def optional_source(name, request):
+            try:
+                add(await request)
+            except (asyncio.TimeoutError, aiohttp.ClientError, OSError, ValueError, KeyError,
+                    TypeError, AttributeError, IndexError, places.sqlite3.Error, ImportError, asyncio.IncompleteReadError) as exc:
+                # Не логируем URL, тело, ключи или строки базы данных.
+                await _report(on_source_error, name, "Источник недоступен: " + type(exc).__name__)
+
+        async def collect_area(area_city: str, bbox, *, widened=False) -> None:
             """Собирает организации одного города (или всей страны, если bbox=None) сразу
             из всех подключённых баз: Google Places и 2ГИС (если есть ключи) и OpenStreetMap.
             Одинаковые бизнесы потом склеиваются, и в выдачу идёт самая полная карточка."""
@@ -1006,7 +1055,7 @@ async def run_search(
                 try:
                     query = build_query(
                         bbox, niche, custom, country=country, result_limit=result_limit,
-                        require_phone=not analyze,
+                        require_phone=False,
                     )
                     elements = await overpass(session, query)
                     osm = [
@@ -1025,13 +1074,29 @@ async def run_search(
 
             osm_task = asyncio.create_task(from_osm())
             try:
-                if GOOGLE_PLACES_API_KEY or DGIS_API_KEY:
-                    await asyncio.gather(from_google(), from_dgis())
-                    if not osm_task.done() and useful_count() >= target and await free_count() >= target:
+                extra = []
+                if config.OVERTURE_DB.is_file() and bbox:
+                    extra.append(optional_source("overture", asyncio.to_thread(
+                        places.local_search, config.OVERTURE_DB, country, area_city, bbox, niche, custom)))
+                elif config.OVERTURE_CLOUD and bbox and city and not widened:
+                    extra.append(optional_source("overture", asyncio.wait_for(
+                        open_places.search(session, country, area_city, bbox, niche, custom), timeout=20)))
+                if config.WIKIDATA_ENABLED and bbox and city and not widened:
+                    extra.append(optional_source("wikidata", places.wiki_search(
+                        session, country, area_city, bbox, niche, custom)))
+                if GOOGLE_PLACES_API_KEY or DGIS_API_KEY or extra:
+                    await asyncio.gather(from_google(), from_dgis(), *extra)
+                    if not osm_task.done() and useful_count() >= count:
                         # Google/2ГИС хватило — OpenStreetMap не ждём дольше нескольких секунд.
                         await asyncio.wait({osm_task}, timeout=OSM_GRACE)
                         if not osm_task.done():
                             osm_task.cancel()
+                if not osm_task.done():
+                    await asyncio.wait({osm_task}, timeout=18 if candidates else 36)
+                    if not osm_task.done():
+                        failures.append("osm")
+                        await _report(on_source_error,"osm","OpenStreetMap не успел ответить.")
+                        osm_task.cancel()
                 (osm_result,) = await asyncio.gather(osm_task, return_exceptions=True)
             finally:
                 if not osm_task.done():
@@ -1059,30 +1124,15 @@ async def run_search(
                 return box, True
             return await geocode(session, area_city, country), False
 
-        async def report_collected() -> None:
-            # Пока идёт сбор с карт, показываем осторожную оценку: половину найденных
-            # бизнесов с телефоном (часть потом отсеется как уже выданные другим).
-            if progress:
-                with_phone = sum(
-                    1 for item in candidates
-                    if item.get("phone_raw") and not (exclude_keys and item["key"] in exclude_keys)
-                )
-                try:
-                    await progress(min(count, with_phone // 2), len(candidates))
-                except Exception:
-                    log.exception("progress callback failed")
-
         async def collect_with_widen(area_city: str) -> None:
             box, from_point = await area_bbox(area_city)
             before = useful_count()
             await collect_area(area_city, box)
-            await report_collected()
             if from_point and useful_count() - before < count:
                 # мало бизнесов в центре — один раз расширяем район (пригороды, агломерация)
                 wide = countries.city_bbox(country, area_city, scale=2.2)
                 if wide:
-                    await collect_area(area_city, wide)
-                    await report_collected()
+                    await collect_area(area_city, wide, widened=True)
 
         if city:
             if useful_count() < need_more:
@@ -1116,17 +1166,22 @@ async def run_search(
                 "Источники данных сейчас недоступны. Попробуйте через несколько минут."
             )
 
+        if config.VK_SERVICE_TOKEN:
+            try:
+                await places.enrich_vk(session, candidates)
+            except (asyncio.TimeoutError, aiohttp.ClientError, OSError, ValueError,
+                    TypeError, KeyError, AttributeError, IndexError) as exc:
+                await _report(on_source_error, "vk", "Источник недоступен: " + type(exc).__name__)
+            for item in candidates:
+                _prepare_links(item, country)
+
         prepared = []
         for candidate in candidates:
-            if exclude_keys and candidate["key"] in exclude_keys:
-                continue
             site_url = normalize_url(candidate["url_raw"])
             e164, pretty = cn.phone(candidate["phone_raw"], country)
             found_contacts = dict(candidate.get("contacts") or {})
-            if not (e164 or site_url or cn.has_reachable_contact("", found_contacts)):
+            if not (e164 or site_url or candidate.get("unclear_site") or cn.has_reachable_contact("", found_contacts)):
                 continue
-            if not analyze and not (e164 and candidate.get("map")):
-                continue  # нужен телефон из карточки и ссылка на карту
             identity = _identity(candidate, country, city)
             prepared.append((candidate, identity, pretty, claim_tokens(identity)))
 
@@ -1143,10 +1198,8 @@ async def run_search(
         groups: list[list] = []
         token_group: dict[str, list] = {}
         for candidate, identity, pretty, tokens in prepared:
-            if taken and tokens & taken:
-                continue
-            if own_index.find_duplicate(identity):
-                continue  # уже есть в лидах у этого участника
+            # Даже занятые карточки несут информацию о сайте и боте.
+            # Сначала объединяем данные, потом проверяем права на всю группу.
             group = next((token_group[token] for token in tokens if token in token_group), None)
             if group is None:
                 group = [candidate, identity, pretty, set(tokens)]
@@ -1157,6 +1210,10 @@ async def run_search(
             else:
                 # Общий телефон или сайт у разных точек (филиалы сети): такой бизнес всё равно
                 # закрепляется за одним участником, поэтому берём только лучшую карточку.
+                if candidate.get("url_raw") or candidate.get("unclear_site"):
+                    group[0]["unclear_site"] = True
+                if candidate.get("bot_link"):
+                    group[0]["bot_link"] = candidate["bot_link"]
                 group[3] |= tokens
             for token in tokens:
                 token_group.setdefault(token, group)
@@ -1164,7 +1221,13 @@ async def run_search(
         groups.sort(key=lambda group: -_quality(group[0]))
         unique_candidates = []
         candidate_limit = count * 6 + 40
-        for candidate, _identity_old, pretty, _tokens in groups[:candidate_limit]:
+        # Отсев до лимита, иначе первые карточки с сайтами вытесняют подходящие.
+        eligible = [
+            g for g in groups
+            if not g[0].get("excluded") and _possible(g[0], mode) and not (taken and g[3] & taken)
+            and not own_index.find_duplicate(_identity(g[0], country, city))
+        ]
+        for candidate, _identity_old, pretty, _tokens in eligible[:candidate_limit]:
             # После склейки признаки пересчитываем: добавились телефоны, адрес и контакты.
             merged_phones = cn.phones(candidate["phone_raw"], country)
             if merged_phones:
@@ -1190,104 +1253,60 @@ async def run_search(
 
         niche_title = niches.title(niche, custom)
 
-        async def quick(candidate, identity):
-            """Быстрый режим: телефон(ы) и карточка на карте, без проверки сайта и соцсетей."""
-            nonlocal checked
-            found_phones = cn.phones(candidate["phone_raw"], country)
-            info = {
-                "niche": niche_title,
-                "address": candidate.get("address") or "",
-                "hours": candidate.get("hours") or "",
-                "phones": [pretty for _e164, pretty in found_phones],
-                "phones_e164": [e164 for e164, _pretty in found_phones],
-                "lat": candidate.get("lat"),
-                "lon": candidate.get("lon"),
-                "rating": candidate.get("rating"),
-                "reviews": candidate.get("reviews"),
-                "sources": _sources_info(candidate),
-            }
-            lead_contacts = {"map": candidate["map"]}
-            if candidate.get("address"):
-                lead_contacts["address"] = candidate["address"]
-            lead = {
-                "osm_key": candidate["key"],
-                "name": candidate["name"],
-                "country": country,
-                "city": candidate["city"] or city or "Не указан",
-                "phone": found_phones[0][1] if found_phones else "",
-                "phone_e164": found_phones[0][0] if found_phones else "",
-                "site": "unchecked",
-                "site_url": "",
-                "reasons": [],
-                "contacts": lead_contacts,
-                "need": "",
-                "info": info,
-                "source": candidate["source"],
-                "lat": candidate.get("lat"),
-                "lon": candidate.get("lon"),
-                "explain": "",
-            }
-            lead["hot"] = min(100, 40 + 15 * bool(info["address"]) + 15 * bool(info["hours"])
-                              + 5 * min(len(found_phones), 3) + 10
-                              + 5 * bool(info["rating"]) + 5 * min(len(candidate.get("also") or ()), 2))
-            async with result_lock:
-                checked += 1
-                duplicate = result_index.find_duplicate(identity)
-                if duplicate is None:
-                    result_index.add(identity)
-                    if found_phones and len(results) < count and claimable(lead):
-                        results.append(lead)
-                if progress:
-                    await progress(len(results), checked)
-
         async def handle(candidate, identity, pretty):
-            nonlocal checked
-            if not analyze:
-                await quick(candidate, identity)
-                return
             url = identity["site_url"]
             lead_contacts = dict(identity["contacts"])
             phone_e164, phone_pretty = identity["phone"], pretty
-            unknown = 0
 
             async with semaphore:
                 if not url:
-                    site_info = {"status": "none", "final_url": "", "reasons": ["сайта нет"],
+                    site_info = {"status": "none", "final_url": "", "reasons": ["сайт не указан в найденных источниках"],
                                  "contacts": {}, "checks": {}}
                 else:
                     site_info = await analyze_site(session, url, country)
             site = site_info["status"]
             if site == "unknown":
-                unknown += 2
+                return
             page_contacts = dict(site_info["contacts"])
             if not phone_e164 and page_contacts.get("phone"):
                 phone_e164, phone_pretty = cn.phone(page_contacts["phone"], country)
             page_contacts.pop("phone", None)
-            tg_bot = page_contacts.pop("tg_bot", "")
+            tg_bot = page_contacts.pop("tg_bot", "") or candidate.get("bot_link", "")
+            states = {}
+            if analysis.is_bot_name(page_contacts.get("tg") or ""):
+                tg_bot = tg_bot or page_contacts.pop("tg")
             for key, value in page_contacts.items():
                 if key in ("vk", "vkg") and (lead_contacts.get("vk") or lead_contacts.get("vkg")):
                     continue
                 lead_contacts.setdefault(key, value)
             if lead_contacts.get("tg") and analysis.is_bot_name(lead_contacts["tg"]):
                 tg_bot = tg_bot or lead_contacts["tg"]
-            if lead_contacts.get("tg"):
-                exists = await telegram.exists(lead_contacts["tg"])
+            if mode == "bot" and tg_bot:
+                return
+            if require_phone and not phone_e164:
+                return
+
+            async def check_link(key, value):
+                if key == "tg":
+                    return await telegram.exists(value)
+                return await social.exists("vk" if key == "vkg" else key, value)
+
+            keys = [k for k in ("tg", "ig", "vk", "vkg", "fb", "tt", "li") if lead_contacts.get(k)]
+            checks_done = await asyncio.gather(*(check_link(k, lead_contacts[k]) for k in keys))
+            for key, exists in zip(keys, checks_done):
                 if exists is False:
-                    dead = lead_contacts.pop("tg")  # ссылка не открывается — не показываем
-                    if tg_bot and tg_bot.lower() == dead.lower():
-                        tg_bot = ""
-                elif exists is None:
-                    unknown += 1
-            if tg_bot and tg_bot.lower() != str(lead_contacts.get("tg", "")).lower():
-                if await telegram.exists(tg_bot) is False:
+                    lead_contacts.pop(key)
+                else:
+                    states[key] = "open" if exists else "unknown"
+            if tg_bot:
+                if tg_bot != lead_contacts.get("tg") and await telegram.exists(tg_bot) is False:
                     tg_bot = ""
-            # Страницы ВК и Instagram из карт бывают удалены — неработающие не показываем.
-            for social_key, kind in (("vk", "vk"), ("vkg", "vk"), ("ig", "ig")):
-                if lead_contacts.get(social_key):
-                    if await social.exists(kind, lead_contacts[social_key]) is False:
-                        lead_contacts.pop(social_key)
-            if candidate.get("map"):
-                lead_contacts["map"] = candidate["map"]
+                if tg_bot == lead_contacts.get("tg"):
+                    lead_contacts.pop("tg")  # бот не является контактом владельца
+            if candidate.get("address"):
+                lead_contacts["address"] = candidate["address"]
+            if candidate.get("map") or candidate.get("source_url"):
+                lead_contacts["map"] = candidate.get("map") or candidate["source_url"]
 
             identity.update(
                 {"phone": phone_e164, "site_url": site_info["final_url"] or url, "contacts": lead_contacts}
@@ -1295,6 +1314,10 @@ async def run_search(
             checks = site_info.get("checks") or {}
             info = {
                 "niche": niche_title,
+                "mode": mode,
+                "link_states": states,
+                "phones": [v for _, v in cn.phones(candidate["phone_raw"], country)],
+                "phones_e164": identity["info"]["phones_e164"],
                 "address": candidate.get("address") or "",
                 "hours": candidate.get("hours") or "",
                 "rating": candidate.get("rating"),
@@ -1308,13 +1331,15 @@ async def run_search(
                 "actual": checks.get("actual"),
                 "year": checks.get("year"),
                 "reservation": checks.get("reservation"),
-                "unknown": unknown,
+                "unknown": sum(v == "unknown" for v in states.values()),
                 "lat": candidate.get("lat"),
                 "lon": candidate.get("lon"),
                 "sources": _sources_info(candidate),
             }
-            need = analysis.classify(site, site_info["reasons"], bool(tg_bot))
+            need = "bot" if mode == "bot" else analysis.classify(site, site_info["reasons"], bool(tg_bot))
             reachable = cn.has_reachable_contact(phone_e164, lead_contacts)
+            if require_social and not any(states.get(k) == "open" for k in ("ig", "fb", "tg", "vk", "vkg", "tt", "li") if k in lead_contacts):
+                reachable = False
             lead = {
                 "osm_key": candidate["key"],
                 "name": candidate["name"],
@@ -1335,24 +1360,32 @@ async def run_search(
             if site in ("weak", "ok") and site_info["final_url"]:
                 lead_contacts["site"] = site_info["final_url"]
             lead["hot"], lead["explain"] = analysis.priority(lead)
+            if mode == "bot":
+                lead["explain"] = "В проверенных источниках нет ссылки на Telegram-бота."
+            elif site == "none":
+                lead["explain"] = "В найденных карточках не указан собственный сайт."
 
             async with result_lock:
-                checked += 1
-                verified = unknown < 2 and site != "unknown"
-                if verified and reachable:
+                if reachable:
                     await _report(on_analyzed, lead)
                 duplicate = result_index.find_duplicate(identity)
                 if duplicate is None:
                     result_index.add(identity)
                 keep = site in allowed_sites and bool(need)
-                if (duplicate is None and keep and reachable and verified and len(results) < count
+                if (duplicate is None and keep and reachable and len(results) < count
                         and claimable(lead)):
                     results.append(lead)
+
+        async def track(candidate, identity, pretty):
+            nonlocal checked
+            await handle(candidate, identity, pretty)
+            async with result_lock:
+                checked += 1
                 if progress:
                     await progress(len(results), checked)
 
         tasks = [
-            asyncio.create_task(handle(*candidate))
+            asyncio.create_task(track(*candidate))
             for candidate in unique_candidates
         ]
         try:

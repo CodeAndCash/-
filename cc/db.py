@@ -237,7 +237,7 @@ def is_resident(user: dict | None) -> bool:
     """Резидент: оплачен доступ, или человек в закрытой группе, или админ."""
     if not user or user.get("banned"):
         return False
-    if config.is_admin_user(user.get("id"), user.get("username")):
+    if (config.PREVIEW_USER and user.get("_preview")) or config.is_admin_user(user.get("id"), user.get("username")):
         return True
     return has_paid_access(user) or bool(user.get("group_member"))
 

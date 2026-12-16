@@ -447,7 +447,7 @@
     document.documentElement.lang = l;
     if (l === "ru") return;
     setL(l);
-    ["app", "nav", "sheet"].forEach(function (id) { walk(document.getElementById(id)); });
+    ["app", "nav", "sheet", "rail"].forEach(function (id) { walk(document.getElementById(id)); });
   };
   window.ccDetectLang = function (code) {
     code = String(code || "").toLowerCase();

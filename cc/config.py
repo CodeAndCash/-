@@ -51,6 +51,8 @@ _data = Path(os.getenv("DATA_DIR", "./data")).expanduser()
 DATA_DIR = _data if _data.is_absolute() else ROOT_DIR / _data
 CORE_DB = DATA_DIR / "family.db"
 PARSER_DB = DATA_DIR / "parser.db"
+# Архив заявок сохранён для совместимости со старой версией.
+EVALUATION_ENABLED = False
 EVAL_DB = DATA_DIR / "evaluation.db"
 
 BRAND = "C&C Family"
@@ -108,7 +110,12 @@ CHECKOUT_REMINDER_SECONDS = _int("CHECKOUT_REMINDER_SECONDS", 180, 30, 86400)
 EVAL_RESIDENT_CREDITS = _int("EVAL_RESIDENT_CREDITS", 3, 0, 100)
 
 # Меняется при каждом обновлении мини-аппа — телефон забывает старую копию.
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.7.0"
+# Пустое значение или 0 возвращает штатный режим. Любая ошибочная непустая
+# настройка закрывает доступ, пока администратор не исправит её в Railway.
+PREVIEW_USER = os.getenv("CC_PREVIEW_USER", "").strip().casefold().removeprefix("@")
+if PREVIEW_USER == "0":
+    PREVIEW_USER = ""
 
 
 def join_url() -> str:

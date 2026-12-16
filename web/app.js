@@ -7,10 +7,7 @@ var BIRD = '<svg viewBox="2 2 251 252" aria-hidden="true"><path fill="currentCol
 var S = {
   boot: null,          // ответ /api/bootstrap
   cache: {},           // списки и страницы материалов
-  eval: null,          // раздел «Оценка работ»
-  files: [],           // выбранные файлы на оценку
-  admin: { tab: "overview", users: null, q: "", filter: "all", payments: null, pstatus: "", kind: "lesson" },
-  slide: 0,
+  admin: { tab: "overview", users: null, q: "", filter: "all", kind: "lesson" },
   waitingPay: 0
 };
 
@@ -108,7 +105,7 @@ function links() { return S.boot ? S.boot.links : { support: "", personal: "", b
 
 function setTheme(theme, save) {
   document.documentElement.dataset.theme = theme;
-  var bg = theme === "light" ? "#f2f2f4" : "#0e0f11";
+  var bg = theme === "light" ? "#f2f2f2" : "#101010";
   var meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = bg;
   try { if (tg) { tg.setHeaderColor(bg); tg.setBackgroundColor(bg); if (tg.setBottomBarColor) tg.setBottomBarColor(bg); } } catch (e) {}
@@ -160,7 +157,7 @@ function goBack() {
   if ($("#sheet").classList.contains("show")) { closeSheet(); return; }
   if (S.depth > 0) { S.depth--; history.back(); return; }
   var n = route().name;
-  if (/^(item|list|course|marathon|eval|skills|plugins|chat|free)$/.test(n)) location.replace("#categories");
+  if (/^(item|list|course|marathon|skills|plugins|chat|free)$/.test(n)) location.replace("#categories");
   else if (n === "admin") location.replace("#profile");
   else location.replace("#");
 }
@@ -174,13 +171,14 @@ var NAV = [
 ];
 function navActive() {
   var n = route().name;
-  if (n === "categories" || n === "course" || n === "list" || n === "item" || n === "marathon" || n === "eval" ||
+  if (n === "categories" || n === "course" || n === "list" || n === "item" || n === "marathon" ||
       n === "skills" || n === "plugins" || n === "chat" || n === "free") return "categories";
   if (n === "profile" || n === "admin") return "profile";
   return "";
 }
 function renderNav() {
   var on = navActive();
+  $("#rail").innerHTML = railHtml();
   $("#nav").innerHTML = NAV.map(function (n) {
     return '<button data-nav="' + n[0] + '" class="' + (n[0] === on ? "on" : "") + '" aria-label="' + n[2] + '">' + ic(n[1]) + "<span class=\"lbl\">" + n[2] + "</span></button>";
   }).join("");
@@ -188,7 +186,7 @@ function renderNav() {
 function openModule(name) {
   // Парсер — отдельная страница того же приложения, вход Telegram сохраняется.
   try { sessionStorage.setItem("cc_return", location.hash || "#"); } catch (e) {}
-  location.href = "/" + name + "/";
+  location.href = name === "clients" ? "/parser/#leads" : "/parser/";
 }
 
 // ---------- Разметка уроков ----------
@@ -270,68 +268,142 @@ function kindName(kind, free) {
   if (kind === "guide") return k;
   return k + (free ? ", бесплатно" : ", для резидентов");
 }
-// Пропуск на шнурке: тканевый шнурок с печатью, металлический карабин и пластиковая карта с прорезью.
-var BADGE_DEFS = '<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs>' +
-  '<pattern id="bgWeave" width="3" height="2" patternUnits="userSpaceOnUse"><rect width="3" height="2" fill="#f2f2f3"/>' +
-    '<rect y="1.3" width="3" height=".45" fill="#000" opacity=".07"/><rect x="2.4" width=".35" height="2" fill="#000" opacity=".035"/></pattern>' +
-  '<linearGradient id="bgCurl" x1="0" x2="1"><stop offset="0" stop-color="#000" stop-opacity=".22"/><stop offset=".12" stop-color="#000" stop-opacity=".02"/>' +
-    '<stop offset=".45" stop-color="#fff" stop-opacity=".12"/><stop offset=".88" stop-color="#000" stop-opacity=".04"/><stop offset="1" stop-color="#000" stop-opacity=".24"/></linearGradient>' +
-  '<linearGradient id="bgFade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000" stop-opacity=".45"/><stop offset=".22" stop-color="#000" stop-opacity="0"/></linearGradient>' +
-  '<linearGradient id="bgChrome" x1="0" x2="1"><stop offset="0" stop-color="#5f6268"/><stop offset=".3" stop-color="#f7f8fa"/><stop offset=".52" stop-color="#9da0a7"/>' +
-    '<stop offset=".74" stop-color="#e6e8eb"/><stop offset="1" stop-color="#686b71"/></linearGradient>' +
-  '<linearGradient id="bgChromeV" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef0f2"/><stop offset=".5" stop-color="#9a9da4"/><stop offset="1" stop-color="#d8dade"/></linearGradient>' +
-  '<linearGradient id="bgFace" x1="0" y1="0" x2=".35" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#f3f4f6"/><stop offset="1" stop-color="#e3e5e9"/></linearGradient>' +
-  '<linearGradient id="bgGloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/></linearGradient>' +
-  '<mask id="bgHole" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="280"><rect width="140" height="280" fill="#fff"/><rect x="55" y="119" width="30" height="7.5" rx="3.75" fill="#000"/></mask>' +
-  '<filter id="bgShadow" x="-30%" y="-20%" width="160%" height="160%"><feDropShadow dx="0" dy="9" stdDeviation="8" flood-color="#000" flood-opacity=".5"/>' +
-    '<feDropShadow dx="0" dy="2" stdDeviation="1.6" flood-color="#000" flood-opacity=".35"/></filter>' +
-  "</defs></svg>";
-function badge(icon, big) {
-  var body = (window.ICONS || {})[icon || "code"] || "";
-  var print = "";
-  for (var y = -52; y < 62; y += 60) print += '<text transform="translate(68 ' + y + ') rotate(90)" class="b-print">C&amp;C FAMILY</text>';
-  return '<div class="badge3' + (big ? " big" : "") + '"><svg class="b-svg" viewBox="0 0 140 280" aria-hidden="true">' +
-    // шнурок
-    '<g><rect x="56" y="-60" width="28" height="132" fill="url(#bgWeave)"/>' + print +
-      '<path d="M58.3 -60V72M81.7 -60V72" stroke="#000" stroke-opacity=".2" stroke-width=".5" stroke-dasharray="1.7 1.1"/>' +
-      '<rect x="56" y="-60" width="28" height="132" fill="url(#bgCurl)"/><rect x="56" y="-60" width="28" height="132" fill="url(#bgFade)"/></g>' +
-    // зажим, вертлюг и карабин
-    '<rect x="54" y="64" width="32" height="14" rx="2.2" fill="url(#bgChrome)"/><rect x="54" y="64" width="32" height="2" rx="1" fill="#fff" opacity=".55"/>' +
-    '<path d="M55.5 71.5h29" stroke="#000" stroke-opacity=".18" stroke-width=".6"/>' +
-    '<rect x="66.5" y="78" width="7" height="6" rx="1" fill="url(#bgChromeV)"/>' +
-    // карта: толщина, лицо с прорезью, блик
-    '<g filter="url(#bgShadow)"><g mask="url(#bgHole)">' +
-      '<rect x="13" y="113.6" width="114" height="158" rx="9" fill="#a9acb2"/>' +
-      '<rect x="13" y="112" width="114" height="158" rx="9" fill="url(#bgFace)"/>' +
-      '<rect x="13.4" y="112.4" width="113.2" height="157.2" rx="8.7" fill="none" stroke="#fff" stroke-width=".8"/>' +
-      '<path d="M22 112h40L13 190v-69a9 9 0 0 1 9-9z" fill="url(#bgGloss)" opacity=".7"/>' +
-    "</g></g>" +
-    '<rect x="55" y="119" width="30" height="7.5" rx="3.75" fill="none" stroke="#000" stroke-opacity=".28" stroke-width=".7"/>' +
-    '<path d="M66.2 117.6c-.4 5.8 7.9 5.8 7.6 0" fill="none" stroke="url(#bgChrome)" stroke-width="2.4" stroke-linecap="round"/>' +
-    '<ellipse cx="70" cy="119.4" rx="7" ry="1.6" fill="#000" opacity=".18"/>' +
-    '<circle cx="70" cy="89.5" r="5.4" fill="none" stroke="url(#bgChrome)" stroke-width="2.6"/>' +
-    '<path d="M64.6 96.6c-2.6 6-2.4 14.2 1.2 21.6h8.4c3.6-7.4 3.8-15.6 1.2-21.6z" fill="url(#bgChrome)"/>' +
-    '<path d="M71.4 99.6c1.4 5 1.3 11-.4 16.4" stroke="#55585e" stroke-width=".9" fill="none" opacity=".7"/>' +
-    '<path d="M66.6 100c-.8 4.4-.4 9.6 1.4 14" stroke="#fff" stroke-width="1" fill="none" opacity=".75"/>' +
+// Vector covers. Each SVG keeps its own paint servers, including when a sheet is open.
+var sceneId=0;
+var motionWatcher = null;
+var reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+var movieMap={signpost:"compass",tools:"blocks",code:"knot",book:"book",cap:"book",parser:"city",magnifier:"city",chats:"chat",chat:"chat",pen:"pen"};
+function motionSource(path){return path;}
+function canPlayMotion(){
+  return !(reducedMotion && reducedMotion.matches) && !(navigator.connection && navigator.connection.saveData);
+}
+function watchMotion(){
+  if(motionWatcher) motionWatcher.disconnect();
+  var containers=document.querySelectorAll(".art, .family-cover");
+  function toggle(node,on){
+    var active=on && !document.hidden && !node.closest(".sheet:not(.show)") && canPlayMotion();
+    node.classList.toggle("in-view",active);
+    var video=node.querySelector("video[data-movie]");
+    if(!video) return;
+    if(active) {
+      if(!video.getAttribute("src")) video.src=motionSource(video.dataset.movie);
+      if(video.paused) {var play=video.play(); if(play) play.catch(function(){});}
+    } else if(!video.paused) video.pause();
+  }
+  if("IntersectionObserver" in window){
+    motionWatcher=new IntersectionObserver(function(entries){
+      entries.forEach(function(entry){toggle(entry.target, entry.isIntersecting && entry.intersectionRatio>=.12);});
+    },{threshold:[0,.12]});
+    containers.forEach(function(node){motionWatcher.observe(node);});
+  } else containers.forEach(function(node){toggle(node,false);});
+}
+document.addEventListener("visibilitychange",function(){
+  if(document.hidden) document.querySelectorAll("video[data-movie]").forEach(function(v){if(!v.paused)v.pause();});
+  else watchMotion();
+});
+if (reducedMotion && reducedMotion.addEventListener) reducedMotion.addEventListener("change",watchMotion);
+function scene(icon, seed) {
+  var name=movieMap[icon];
+  if(typeof name==="string" && window.HTMLVideoElement && document.createElement("video").canPlayType("video/mp4")) {
+    var path="media/"+name;
+    return '<video aria-hidden="true" class="scene-film" muted loop playsinline preload="none" poster="'+esc(motionSource(path+".jpg"))+'" data-movie="'+path+'.mp4"></video>';
+  }
+  var uid="art"+(++sceneId)+"-", art="", n=Number(seed)||0;
+  function paint(id){return 'url(#'+uid+id+')';}
+  function many(size, draw){return Array.from({length:size},function(_,i){return draw(i);}).join("");}
+  function group(transform,children,cls){return '<g transform="'+transform+'" class="'+(cls||'')+'">'+children+'</g>';}
+  function path(d,fill,stroke,width,attrs){
+    return '<path d="'+d+'" fill="'+(fill||"none")+'" stroke="'+(stroke||"none")+'" stroke-width="'+(width||1)+'" '+(attrs||"")+'/>';
+  }
+  function orb(x,y,r,fill,cls){
+    return '<circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="'+(fill||paint("metal"))+'" class="'+(cls||'')+'"/>';
+  }
+  function ellipse(x,y,rx,ry,stroke,w,attrs){
+    return '<ellipse cx="'+x+'" cy="'+y+'" rx="'+rx+'" ry="'+ry+'" fill="none" stroke="'+stroke+'" stroke-width="'+w+'" '+(attrs||'')+'/>';
+  }
+  function textAt(x,y,v,size,c){
+    return '<text x="'+x+'" y="'+y+'" text-anchor="middle" fill="'+(c||"#fff")+'" font-size="'+size+'" font-weight="550" letter-spacing="1.8">'+v+'</text>';
+  }
+  var silver=paint('silver'), dark=paint('graphite'), ice=paint('glass');
+  var defs='<defs>'+
+    '<linearGradient id="'+uid+'silver" x1="0" y1="0" x2="1" y2=".3"><stop stop-color="#777"/><stop offset=".23" stop-color="#fff"/><stop offset=".38" stop-color="#999"/><stop offset=".58" stop-color="#eee"/><stop offset=".86" stop-color="#656565"/><stop offset="1" stop-color="#ddd"/></linearGradient>'+
+    '<linearGradient id="'+uid+'graphite" x2=".3" y2="1"><stop stop-color="#777"/><stop offset=".3" stop-color="#343434"/><stop offset="1" stop-color="#090909"/></linearGradient>'+
+    '<linearGradient id="'+uid+'glass" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset=".55" stop-color="#e4e4e4"/><stop offset="1" stop-color="#808080"/></linearGradient>'+
+    '<radialGradient id="'+uid+'metal" cx=".35" cy=".18" r=".86"><stop stop-color="#fff"/><stop offset=".24" stop-color="#dedede"/><stop offset=".49" stop-color="#808080"/><stop offset=".56" stop-color="#161616"/><stop offset=".8" stop-color="#353535"/><stop offset="1" stop-color="#ddd"/></radialGradient>'+
+    '<radialGradient id="'+uid+'light"><stop stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient></defs>';
+  function orbit(){
+    return many(64,function(i){
+      var a=i*Math.PI/32, x=300+83*Math.cos(a),y=125+48*Math.sin(a)-24*Math.cos(a);
+      return group('rotate('+(i*5.625+37+n*3)+' '+x+' '+y+')',ellipse(x,y,34,53,silver,1.3,'opacity="'+(.48+.42*Math.sin(a+1.5))+'"'));
+    });
+  }
+  function cube(x,y,size,white){
+    return group('translate('+x+' '+y+') scale('+size+')',
+      path('M0 0L45 22 0 44-45 22Z',white?ice:dark,silver,.9)+
+      path('M-45 22L0 44V96L-45 74Z',white?'#a0a0a0':'#202020',silver,.85)+
+      path('M0 44L45 22V74L0 96Z',white?'#e4e4e4':dark,silver,.85));
+  }
+  function mapLines(){
+    return many(14,function(i){
+      var y=75+i*14;
+      return path('M-5 '+y+' Q98 '+(y-63)+' 198 '+(y-34)+' T380 '+(y-32)+' T610 '+(y-65),'','#fff',.8,'opacity=".10"');
+    });
+  }
+  function page(i,side){
+    var y=96-i*10, x=114-i*6;
+    return group('translate(300 0) scale('+side+' 1)',
+      path('M0 114Q35 '+(y-51)+' '+x+' '+(y-26)+'L'+(x+10)+' '+(y+70)+'Q46 '+(y+36)+' 0 211Z',
+        i===4?ice:dark,silver,1.15)+
+      (i===4?many(7,function(k){return path('M14 '+(109+k*10)+'Q39 '+(57+k*12)+' 79 '+(61+k*12),'','#333',k?1.4:4,'opacity=".69"');}):""));
+  }
+  if (icon==="signpost" || icon==="magnifier" || icon==="parser") {
+    var road='M-10 207 C83 209 83 92 173 116 S250 227 332 163 S388 41 460 72 S534 106 614 21';
+    art=mapLines()+path(road,'','#111',13)+path(road,'',silver,5)+path(road,'','#fff',2.4,'stroke-dasharray="2 8" class="trace"');
+    [[95,157],[173,116],[276,188],[332,163],[435,66],[538,84]].forEach(function(pt,i){
+      art+=orb(pt[0],pt[1],11,'#181818')+orb(pt[0],pt[1],7)+textAt(pt[0],pt[1]+24,'0'+(i+1),10,'#bbb');
+    });
+    art+=ellipse(332,163,43,12,'#eee',1,'class="signal"')+ellipse(332,163,28,8,'#bbb',1)+orb(332,163,38,paint("light"));
+    art+=group("translate(332 151)",group("",path("M0 0 C-7 -16 -46 -54 -46 -80 A46 46 0 1 1 46 -80 C46 -54 7 -16 0 0Z",silver,"#eee")+
+      orb(0,-80,28,"#111")+orb(0,-80,21,dark)+path("M-12 -75L13 -92 4 -65-1 -77Z","#fff"),"float"));
+    if(icon!=="signpost") art+=group("translate(178 110)",many(3,function(i){return ellipse(0,0,i*20+31,i*20+31,"#ccc",1,'opacity=".42"');})+path('M0 0L-64 -25A69 69 0 0 1 -21 -65Z',paint("light")),"radar");
+  } else if (icon==="tools" || icon==="server" || icon==="form") {
+    art=many(9,function(i){return path('M'+(i*70-200)+' 245l470 -235M'+(i*70+200)+' 245L'+(i*70-270)+' 10','','#333',1);});
+    art+=cube(300,74,1,false)+cube(243,101,1,false)+cube(357,101,1,true)+cube(300,130,1,false);
+    art+=group("",cube(300,12,1.05,true)+path('M286 60l-10 4 10 14M314 60l10 4-10 14M304 61l-8 22','','#121212',2.2),"float");
+    art+=orb(192,91,12)+orb(424,144,6);
+  } else if(icon==="book" || icon==="cap" || icon==="document"){
+    art=ellipse(300,185,170,41,"#555",.8);
+    for(var i=0;i<5;i++) art+=group("",page(i,1)+page(i,-1),i===4?"pages":"");
+    art+=path("M300 116v95l18 -17v-96Z",dark,silver,.7)+orb(300,51,12)+orb(300,51,41,paint("light"));
+  } else if(icon==="pen" || icon==="magic" || icon==="palette"){
+    art=path('M0 192 C138 238 249 23 165 73 S60 239 231 167 Q299 134 251 177 T302 178','','#777',1.5)+
+      path('M0 192 C138 238 249 23 165 73 S60 239 231 167 Q299 134 251 177 T302 178','','#fff',2,'stroke-dasharray="80 450" class="ink"')+
+      group("translate(302 178) rotate(44)",group("",path("M-23 -250H23V-70H-23Z",dark,silver)+path("M-24 -83H24V-68H-24Z",silver,"#ccc")+
+        path("M-17 -68L-22 -35 0 0 22 -35 17 -68Z",silver,"white")+path("M0 0V-38","","#111",1.3)+orb(0,-38,3,'#151515'),"float"))+orb(302,178,4,"#fff");
+  } else if(icon==="rocket" || icon==="run"){
+    art=many(20,function(i){return path('M'+(i*30-75)+' 252l150 -150','','#797979',.8,'opacity=".35"');})+
+      group("",path("M160 143L411 26 327 213 277 151 245 195 240 158Z",ice,"#fafafa")+
+        path("M240 158L411 26 277 151 245 195Z",dark,silver)+path("M160 143L411 26 240 158Z",silver,"#fff"),"flight");
+  } else if(icon==="chat" || icon==="chats" || icon==="bot"){
+    art=group("translate(177 93)",path("M16 0H147Q169 0 169 20V73Q169 94 147 94H46L20 115 24 94Q0 94 0 74V22Q0 0 16 0Z",dark,silver)+
+      path("M27 33H107M27 49H85M27 65H117","","#ddd",4))+
+      group("translate(259 36)",group("",path("M16 0H147Q169 0 169 20V73Q169 94 147 94L150 113 125 94H20Q0 94 0 74V22Q0 0 16 0Z",ice,silver)+
+        many(3,function(i){return orb(56+i*29,48,9,dark,"dot"+i);}),"float"));
+  } else if(icon==="globe" || icon==="lock" || icon==="shield") {
+    art=orb(300,125,94,dark)+many(10,function(i){return ellipse(300,125,9*i+5,94,silver,.85);})+
+      many(9,function(i){var a=(i+1)*Math.PI/10;return ellipse(300,125+94*Math.cos(a),94*Math.sin(a),12*Math.sin(a),"#bbb",.85);})+
+      group("rotate(-24 300 125)",ellipse(300,125,165,32,silver,2)+orb(448,111,12));
+  } else {
+    art=group("",orbit(),"twine")+orb(300,124,31,paint("light"))+orb(300,124,14)+orb(127,149,7)+orb(467,72,11);
+  }
+  var guides=path("M24 28h12m-6 -6v12M564 28h12m-6 -6v12M24 222h12m-6 -6v12M564 222h12m-6 -6v12","","#777",1);
+  return '<svg class="scene" viewBox="0 0 600 250" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">'+defs+guides+art+'</svg>';
+}
+function lessonArt(item,locked) {
+  return '<div class="art'+(locked?' locked':'')+'">'+scene(item.icon,item.id)+
+    (locked?'<span class="lockmark">'+ic("lock")+'Для резидентов</span>':"")+'</div>';
+}
 
-    // печать на карте
-    '<g fill="#121316">' +
-      '<svg x="23" y="134.6" width="10" height="10" viewBox="2 2 251 252" color="#121316">' + BIRD.replace(/^<svg[^>]*>|<\/svg>$/g, "") + "</svg>" +
-      '<text x="37.5" y="142.4" class="b-small">C&amp;C FAMILY</text><text x="117" y="142.4" class="b-small" text-anchor="end">ПРОПУСК</text>' +
-      '<rect x="23" y="150" width="94" height=".6" opacity=".14"/>' +
-      '<svg x="49" y="160" width="42" height="42" viewBox="0 0 24 24" color="#121316">' + body + "</svg>" +
-      '<text x="70" y="227" class="b-mark" text-anchor="middle">C&amp;C</text>' +
-      '<text x="70" y="240" class="b-fine" text-anchor="middle">C&amp;C FAMILY · ВАЙБКОДИНГ</text>' +
-      '<text x="70" y="248" class="b-fine" text-anchor="middle">ЗАКРЫТОЕ СООБЩЕСТВО</text>' +
-      '<g opacity=".8">' + [0, 2, 3, 5, 8, 9, 11, 13, 14, 17, 19, 20, 22, 25, 26, 28, 31, 33, 34, 36].map(function (x, k) {
-        return '<rect x="' + (50 + x * 1.1) + '" y="254" width="' + (k % 3 ? .55 : 1.05) + '" height="6"/>';
-      }).join("") + "</g>" +
-    "</g></svg></div>";
-}
-function badgeArt(item, locked) {
-  return '<div class="art' + (locked ? " locked" : "") + '">' + badge(item.icon) +
-    (locked ? '<span class="lockmark">' + ic("lock") + "Для резидентов</span>" : "") + "</div>";
-}
 function logo(cls) { return '<span class="ava logo' + (cls ? " " + cls : "") + '">' + BIRD + "</span>"; }
 function empty(icon, text, action) {
   return '<div class="empty">' + ic(icon) + "<p>" + esc(text) + "</p>" + (action || "") + "</div>";
@@ -340,41 +412,67 @@ function membersText(n) { return n > 0 ? n + " " + plural(n, "участник",
 
 // ---------- Главная ----------
 
-// Заставка — короткое видео (петля 6 секунд). Если видео не загрузилось, под ним та же анимация на CSS.
-var CAN_MP4 = (function () { try { return !!document.createElement("video").canPlayType('video/mp4; codecs="avc1.4D401F"'); } catch (e) { return false; } })();
-function video(name) {
-  if (!CAN_MP4) return "";
-  return '<video class="slide-video" src="media/' + name + '.mp4?v=4" poster="media/' + name + '_poster.jpg?v=4" autoplay muted loop playsinline preload="auto" aria-hidden="true"></video>';
+// Static covers from the publishers. New images supplied in the admin panel take priority.
+var siteCovers = {"awwwards":"jpeg","refero":"png","21st":"png","3dicons":"jpeg","coolors":"png","fontshare":"jpeg",
+  "googlefonts":"png","realtimecolors":"png","shadcn":"png","solar":"png","tweakcn":"png"};
+function coverSource(m){
+  var hit=/^img\/picks\/([a-z0-9]+)\.jpg$/.exec(m);
+  if(hit && siteCovers[hit[1]]) m="img/sites/"+hit[1]+"."+siteCovers[hit[1]];
+  return esc(m);
 }
-
-function slides() {
-  var c = S.boot.counts, n = S.boot.community.members;
-  var join = resident() ? "community" : "join";
-  var s1 = '<div class="slide s-logo"><div class="capsule"><span class="bird">' + BIRD + "</span><b>C&amp;C Family</b></div>" + video("intro") +
-    '<div class="slide-foot"><span class="swap"><i>' + membersText(n) + "</i><i>Количество мест ограничено</i></span>" +
-    '<button class="pill" data-go="' + join + '">Открыть</button></div></div>';
-  var s2 = '<div class="slide s-badge">' + badge("signpost", true) +
-    '<div class="slide-foot"><span>Навигация<small>С чего начать, по шагам</small></span>' +
-    '<button class="pill" data-go="nav">Открыть</button></div></div>';
-  var s3 = '<div class="slide s-badge alt">' + badge("cap", true) +
-    '<div class="slide-foot"><span>Курс с нуля<small>' + c.modules + " " + plural(c.modules, "модуль", "модуля", "модулей") + ", " + c.lesson + " " + plural(c.lesson, "урок", "урока", "уроков") + "</small></span>" +
-    '<button class="pill" data-go="course">Открыть</button></div></div>';
-  return '<div class="hero"><span class="counter" id="counter">1 / 3</span><div class="slides drag" id="slides">' + s1 + s2 + s3 +
-    '</div><div class="dots" id="dots"><i class="on"></i><i></i><i></i></div></div>';
-}
-
-// Карусель картинок (подборки с сайтами): листается пальцем и мышью, счётчик 1/3.
-function gallery(media, id) {
+function gallery(media,id){
   if (!media || !media.length) return "";
-  return '<div class="gal"><div class="gal-track drag" data-gal="' + id + '">' + media.map(function (m) {
-    return '<img src="' + esc(m) + '" alt="" loading="lazy" draggable="false">';
-  }).join("") + "</div>" + (media.length > 1 ? '<span class="gal-count">1 / ' + media.length + "</span>" : "") + "</div>";
+  return '<div class="gal"><div class="gal-track drag" data-gal="'+id+'">'+media.map(function(m,i){
+    return '<button class="web-shot" data-zoom="'+i+'" aria-label="Увеличить обложку '+(i+1)+'"><img loading="lazy" src="'+coverSource(m)+'" alt="Превью '+(i+1)+'" draggable="false"></button>';
+  }).join("")+'</div>'+(media.length>1?'<span class="gal-count">1 / '+media.length+'</span><div class="gal-btns"><button data-shift="-1" aria-label="Предыдущий сайт">‹</button><button data-shift="1" aria-label="Следующий сайт">›</button></div>':"")+'</div>';
+}
+function galleryClick(t) {
+  var el = t.closest("[data-shift],[data-zoom]");
+  if (!el) return false;
+  var track=el.closest(".gal").querySelector(".gal-track");
+  if (el.hasAttribute("data-shift")) {
+    var width=track.clientWidth, n=track.children.length;
+    var index=(Math.round(track.scrollLeft/Math.max(1,width))+n+Number(el.dataset.shift))%n;
+    track.scrollTo({left:width*index,behavior:window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+  } else {
+    var preview=document.createElement("dialog");
+    preview.className="zoom-view";
+    preview.innerHTML='<button autofocus aria-label="Закрыть превью">×</button>';
+    var pic=el.querySelector("img").cloneNode();
+    pic.loading="eager";
+    preview.appendChild(pic);
+    preview.addEventListener("close",function(){preview.remove();});
+    preview.addEventListener("click",function(){preview.close();});
+    document.body.appendChild(preview);
+    if(preview.showModal) preview.showModal(); else {preview.remove();sheet('<img style="width:100%" alt="Превью" src="'+esc(pic.src)+'">');}
+  }
+  return true;
+}
+function paper(item) {
+  var title=item.title, n=(item.id%5);
+  var type=/цен|оплат|доход/i.test(title)?"sum":/чек|бриф|договор/i.test(title)?"checklist":/сайт|дизайн|портфолио/i.test(title)?"layout":"article";
+  return '<div class="paper-scene variant-'+n+'" aria-hidden="true"><div class="paper '+type+'"><div class="folio"><strong>C&amp;C</strong><span>№ '+pad2(item.id)+'</span></div><b>'+esc(title)+'</b><div class="paper-lines">' +
+    [85,64,92,77,54].map(function(w,i){return '<i style="width:'+w+'%">'+(type==="checklist" && i<3?"✓":"")+'</i>';}).join("")+
+    '</div></div></div>';
+}
+function library(kind,items){
+  var sites=kind==="resource";
+  return '<section class="view library"><h1>'+(sites?"Сайты и ресурсы":"Материалы")+'</h1>'+
+    '<div class="seg lib-tabs"><button data-go="list/material" class="'+(sites?"":"on")+'">Материалы</button><button data-go="list/resource" class="'+(sites?"on":"")+'">Сайты и ресурсы</button></div>'+
+    '<p class="lead">'+(sites?"Выбери подборку. Листай обложки и нажми на изображение, чтобы рассмотреть его.":"Брифы, инструкции и примеры для работы с клиентом.")+'</p>'+
+    (!resident()?'<button class="course-join" data-go="join">'+ic("lock")+'Открыть всю библиотеку'+ic("chev")+'</button>':"")+
+    '<div class="lib-grid">'+items.map(function(item){
+      var hasPic=item.media&&item.media.length;
+      return '<article class="lib-card">'+(hasPic?gallery(item.media,item.id):'<button class="paper-open" aria-label="'+esc(item.title)+'" data-item="'+item.id+'">'+paper(item)+'</button>')+
+        '<button class="lib-caption" data-item="'+item.id+'"><span class="lib-label">'+(item.locked?ic("lock")+"Для резидентов":item.done?ic("check")+"Прочитано":item.minutes?item.minutes+" мин":"Открыто")+
+        '</span><b>'+esc(item.title)+'</b><span>'+esc(item.subtitle)+'</span>'+ic("chev")+'</button></article>';
+    }).join("")+'</div></section>';
 }
 
 function lessonPost(l) {
   return '<article class="post">' + logo() + "<div>" +
     '<div class="post-meta"><b>C&amp;C</b>' + kindName("lesson", l.free) + "</div>" +
-    "<h3>" + esc(l.title) + "</h3>" + badgeArt(l, l.locked) +
+    "<h3>" + esc(l.title) + "</h3>" + lessonArt(l, l.locked) +
     '<button class="pill" data-item="' + l.id + '">' + (l.locked ? "Что внутри" : l.done ? "Перечитать" : "Читать") + "</button></div></article>";
 }
 function pickPost(p) {
@@ -382,14 +480,14 @@ function pickPost(p) {
     '<div class="post-meta"><b>C&amp;C</b>Подборка' + (p.locked ? ", для резидентов" : "") + "</div>" +
     "<h3>" + esc(p.title) + "</h3>" + (p.subtitle ? '<p class="post-text">' + esc(p.subtitle) + "</p>" : "") +
     gallery(p.media, p.id) +
-    '<button class="pill" data-item="' + p.id + '">Читать</button></div></article>';
+    '<button class="pill" data-item="' + p.id + '">' + (p.locked ? "Что в подборке" : "Смотреть подборку") + "</button></div></article>";
 }
 function navPost() {
   return '<article class="post">' + logo() + "<div>" +
     '<div class="post-meta"><b>C&amp;C</b>Навигация, для новичков</div>' +
     "<h3>Ты здесь впервые? Начни отсюда</h3>" +
-    '<p class="post-text">Восемь ступенек: от первого урока до первого клиента. Где что лежит и что делать в каком порядке.</p>' +
-    '<div class="art">' + badge("signpost") + "</div>" +
+    '<p class="post-text">От первого урока до первого клиента. Узнай, с чего начать и что делать дальше.</p>' +
+    '<div class="art">' + scene("signpost") + "</div>" +
     '<button class="pill" data-go="nav">Открыть навигацию</button></div></article>';
 }
 function homeFeed() {
@@ -401,7 +499,7 @@ function homeFeed() {
   var out = [navPost()], k = 0;
   list.forEach(function (l, i) {
     out.push(lessonPost(l));
-    if (i % 2 === 1 && picks[k]) out.push(pickPost(picks[k++]));
+    if (picks[k]) out.push(pickPost(picks[k++]));
   });
   while (picks[k]) out.push(pickPost(picks[k++]));
   return out.join("");
@@ -424,57 +522,136 @@ function nextLesson() {
   return ls.filter(function (l) { return !l.locked && !l.done; })[0] || ls[0];
 }
 
-function viewHome() {
-  var m = me();
-  var nl = nextLesson();
-  var started = S.boot.lessons.some(function (l) { return l.done; });
-  return '<section class="view">' +
-    '<div class="hello"><b>Привет, ' + esc(m.name) + '</b><button class="ava-btn" data-nav="profile" aria-label="Профиль">' + avatar() + "</button></div>" +
-    "<h1>Сообщество C&amp;C</h1><p class=\"lead\">Сайты, боты и первые клиенты вместе с нейросетями</p>" +
-    slides() +
-    '<div class="cta-row"><button class="btn glow" data-item="' + (nl ? nl.id : "") + '">' + ic("bolt") + (started ? "Продолжить курс" : "Начать с первого урока") + "</button></div>" +
-    '<div class="chips drag">' +
-      '<button class="chip" data-go="nav">Навигация</button>' +
-      '<button class="chip" data-go="free">FreeBot</button>' +
-      '<button class="chip" data-go="course">Курс</button>' +
-      '<button class="chip" data-nav="@parser">Парсер</button>' +
-      '<button class="chip" data-go="skills">Скиллы</button>' +
-      '<button class="chip" data-go="plugins">Плагины</button>' +
-      '<button class="chip" data-go="list/prompt">Промпты</button>' +
-      '<button class="chip" data-go="chat">Чат резидентов</button>' +
-      '<button class="chip" data-go="marathon">Марафон</button>' +
-      '<button class="chip" data-go="list/agent">AI-офис</button>' +
-      '<button class="chip" data-go="eval">Оценка работ</button>' +
-      '<button class="chip" data-go="list/material">Материалы</button>' +
-    "</div>" +
-    "<h2>Свежее в C&amp;C</h2>" + homeFeed() +
-    "</section>";
+// Единый каталог для меню, поиска и недавних разделов.
+var FAMILY_GROUPS = [
+  ["", [
+    ["", "home", "Главная"], ["categories", "grid", "Категории"],
+    ["community", "users", "Сообщество", "Тарифы и доступ к команде"]
+  ]],
+  ["Обучение", [
+    ["nav", "signpost", "С чего начать", "Первые шаги в C&C"],
+    ["course", "cap", "Курс", "Программа и мой прогресс"],
+    ["marathon", "run", "Марафон", "Первый заказ"],
+    ["free", "rocket", "Первый проект", "Сайт или бот за 1–2 дня"],
+  ]],
+  ["Инструменты", [
+    ["@parser", "parser", "Парсер клиентов", "Найти бизнес без сайта или бота"],
+    ["@clients", "case", "Мои клиенты", "Контакты, переписка и статусы"],
+    ["list/agent", "users", "AI-офис", "Помощники под задачу"],
+    ["skills", "bolt", "Скиллы", "Для Claude Code и Codex"],
+    ["plugins", "plug", "Плагины", "Расширения для работы"]
+  ]],
+  ["Библиотека", [
+    ["list/material", "doc", "Материалы", "Бриф, договор и сдача работы"],
+    ["list/prompt", "magic", "Промпты", "Готовые запросы для ИИ"],
+    ["list/resource", "palette", "Ресурсы", "Дизайн, шрифты и иконки"],
+    ["chat", "chats", "Чат резидентов", "Общение и поддержка"]
+  ]]
+];
+function catalogLinks() {
+  var links = [].concat.apply([], FAMILY_GROUPS.map(function (g) { return g[1]; }));
+  if (isAdmin()) links.push(["admin", "shield", "Админ-панель"]);
+  return links;
 }
 
-function bindSlides() {
-  var box = $("#slides");
-  if (!box) return;
-  var counter = $("#counter"), dots = document.querySelectorAll("#dots i");
-  var step = function () { var f = box.firstElementChild; return f ? f.offsetWidth + 10 : box.clientWidth; };
-  var update = function () {
-    var i = Math.max(0, Math.min(2, Math.round(box.scrollLeft / step())));
-    if (i === S.slide) return;
-    S.slide = i;
-    counter.textContent = (i + 1) + " / 3";
-    dots.forEach(function (d, k) { d.classList.toggle("on", k === i); });
-  };
-  box.addEventListener("scroll", function () { window.requestAnimationFrame(update); }, { passive: true });
-  box.addEventListener("touchstart", function () { S.userSlid = true; }, { passive: true });
-  dots.forEach(function (d, k) { d.addEventListener("click", function () { S.userSlid = true; box.scrollTo({ left: k * step(), behavior: "smooth" }); }); });
-  S.slide = 0;
-  S.userSlid = false;
-  clearInterval(S.slideTimer);
-  S.slideTimer = setInterval(function () {
-    if (S.userSlid || !document.body.contains(box) || document.hidden) return;
-    var next = (S.slide + 1) % 3;
-    box.scrollTo({ left: next * step(), behavior: "smooth" });
-  }, 20000);
+function railHtml() {
+  var r = route();
+  var current = r.name === "join" ? "community" : r.name === "list" ? "list/" + r.arg : r.name;
+  return '<button class="wordmark" data-nav="">' + BIRD + 'C&amp;C Family</button><div class="rail-scroll">' +
+    FAMILY_GROUPS.map(function (group) {
+      return (group[0] ? '<small>' + group[0] + '</small>' : "") + group[1].map(function (v) {
+        return '<button data-nav="' + v[0] + '"' + (current === v[0] ? ' aria-current="page"' : '') + '>' + ic(v[1]) + v[2] + '</button>';
+      }).join("");
+    }).join("") + (isAdmin() ? '<button data-nav="admin">' + ic("shield") + 'Админ-панель</button>' : "") +
+    '</div><button class="rail-profile" data-nav="profile">' + avatar() + '<span><b class="notr">' + esc(me().name) +
+    '</b><small>' + (isAdmin() ? "Администратор" : resident() ? "Резидент" : "Гость") + '</small></span></button>';
 }
+
+function historyKey() { return "cc_sections_" + me().id; }
+function recentLinks() {
+  var ids, links = catalogLinks();
+  try { ids = JSON.parse(localStorage.getItem(historyKey()) || "[]"); } catch (_) {}
+  return (Array.isArray(ids) ? ids.slice(0,3) : []).map(function (id) {
+    return links.find(function (l) { return l[0] === id; });
+  }).filter(Boolean);
+}
+function visit(id) {
+  if (!id || id === "categories" || !catalogLinks().some(function (l) { return l[0] === id; })) return;
+  var ids = recentLinks().map(function (v) { return v[0]; }).filter(function (k) { return k !== id; });
+  try { localStorage.setItem(historyKey(), JSON.stringify([id].concat(ids).slice(0,3))); } catch (_) {}
+}
+function sectionRow(r) {
+  return '<button class="section-row" data-nav="' + esc(r[0]) + '">' + ic(r[1]) +
+    '<span class="row-text"><b>' + esc(r[2]) + '</b><span>' + esc(r[3]) + '</span></span>' + ic("chev") + '</button>';
+}
+function searchButton(wide) {
+  return '<button class="find' + (wide ? " wide" : "") + '" data-find aria-label="Поиск">' +
+    ic("magnifier") + (wide ? "Поиск по C&amp;C Family" : "") + '</button>';
+}
+function finder() {
+  var data = catalogLinks().slice(1).concat(S.boot.lessons.concat(S.boot.picks || []).map(function (item) {
+    return ["item/" + item.id, item.locked ? "lock" : "doc", item.title, kindName(item.kind, item.free)];
+  }));
+  sheet('<div class="find-head"><h2>Поиск</h2><button data-dismiss aria-label="Закрыть">' + ic("close") + '</button></div>' +
+    '<input id="query" type="search" aria-label="Поиск" placeholder="Раздел, урок или подборка" autocomplete="off">' +
+    '<div id="matches" aria-live="polite"></div>');
+  var input = $("#query");
+  input.oninput = function () {
+    var q = input.value.toLowerCase().trim().replace(/ё/g,"е");
+    $("#matches").innerHTML = data.filter(function (l) {
+      return l.slice(2).join(" ").toLowerCase().replace(/ё/g,"е").includes(q);
+    }).map(sectionRow).join("") || '<p class="muted">Ничего не найдено. Попробуйте другое слово.</p>';
+    if (window.ccTranslate) window.ccTranslate();
+  };
+  input.oninput();
+  input.focus();
+}
+
+function sidePanel() {
+  var links = recentLinks(), picks = (S.boot.picks || []).filter(function (p) { return p.media && p.media.length; });
+  var defaults = catalogLinks().filter(function (l) { return ["nav","marathon","list/material"].includes(l[0]); });
+  return '<aside class="right-pane">' + searchButton(true) + '<h2>' + (links.length ? "Недавние" : "Быстрый доступ") +
+    '</h2>' + (links.length ? links : defaults).map(sectionRow).join("") +
+    (picks.length ? '<button class="find-head" data-go="list/resource"><h2>Подборки</h2>' + ic("arrow") +
+      '</button><div class="thumbs">' + picks.slice(0,3).map(function (v) {
+        return '<button data-item="' + v.id + '" title="' + esc(v.title) + '"><img src="' + coverSource(v.media[0]) + '" alt=""><span>'+esc(v.title)+'</span>'+ic("chev")+'</button>';
+      }).join("") + '</div>' : "") + '</aside>';
+}
+
+// Видеофайл подключается после получения обложки. Картинка остаётся запасным вариантом.
+var COVER_VIDEO = "";
+function cover(inside) {
+  return '<button class="family-cover" ' + (inside ? 'data-inside' : 'data-go="' + (resident() ? "community" : "join") + '"') +
+    '><img src="media/family.png" fetchpriority="high" alt="">' +
+    (COVER_VIDEO && !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ?
+      '<video muted loop playsinline preload="none" poster="media/family.png" data-movie="' + esc(COVER_VIDEO) + '" aria-hidden="true"></video>' : "") +
+    '<span class="cover-caption">' + ic("users") + '<span>' + membersText(S.boot.community.members) +
+    '<small>Количество мест ограничено</small></span></span><b>' + (inside ? "Что внутри" : ic("arrow")) + '</b></button>';
+}
+function viewHome() {
+  var next = nextLesson(), started = S.boot.lessons.some(function (l) { return l.done; });
+  var action = !resident() ? ["join", "Вступить в C&C Family", "bolt"] :
+    (next && !next.done && !next.locked ? ["item/" + next.id, started ? "Продолжить курс" : "Начать курс", "play"] :
+    ["@parser", "Найти клиентов", "parser"]);
+  return '<div class="home-layout"><section class="view family-home"><div class="greeting"><h1>Привет, ' + esc(me().name || "друг") +
+    '</h1>' + searchButton(false) + '<button class="ava-btn" data-nav="profile" aria-label="Профиль">' + avatar() +
+    '</button></div>' + cover(false) +
+    '<button class="family-action" data-nav="' + action[0] + '">' + ic(action[2]) + esc(action[1]) + '</button>' +
+    '<div class="shortcuts"><button data-nav="categories">' + ic("grid") + 'Все категории</button>' +
+    '<button data-nav="course">' + ic("cap") + (resident() ? "Программа курса" : "Начать курс") + '</button>' +
+    (action[0] === "@parser" ? '<button data-nav="@clients">' + ic("case") + 'Мои клиенты' :
+      '<button data-nav="@parser">' + ic("parser") + 'Найти клиентов') +
+    '</button></div><h2 class="feed-title">Лента</h2>' + homeFeed() + '</section>' + sidePanel() + '</div>';
+}
+
+function courseStart() {
+  var lessons = S.boot.lessons, c = S.boot.counts;
+  return '<button class="course-start" data-go="course"><span>' + ic("cap") + 'Курс' + ic("arrow") + '</span>' +
+    '<small>' + c.modules + ' ' + plural(c.modules,"модуль","модуля","модулей") +
+    '<span>' + lessons.length + ' ' + plural(lessons.length,"урок","урока","уроков") + '</span></small>' +
+    '<span class="segs">' + lessons.map(function (l) { return '<i class="' + (l.done ? "d" : "") + '"></i>'; }).join("") + '</span></button>';
+}
+
 
 // ---------- Категории ----------
 
@@ -483,15 +660,14 @@ function viewCategories() {
   var tile = function (go, icon, title, sub, cls, flag) {
     return '<button class="tile' + (cls ? " " + cls : "") + '" ' + go + '><div class="tile-top">' + ic(icon) + ic("arrow", "arr") + "</div><div><h3>" + title + "</h3><p>" + sub + "</p></div>" + (flag || "") + "</button>";
   };
-  var lockFlag = resident() ? "" : '<span class="flag">' + ic("lock") + "часть закрыта</span>";
-  return '<section class="view"><h1>Категории</h1><p class="lead">Курс, инструменты и материалы C&amp;C</p>' +
-    '<button class="navbanner" data-go="nav"><span class="ava">' + ic("signpost") + '</span><span class="row-text"><b>Навигация для новичков</b><span>С чего начать, по шагам</span></span><span class="row-end">' + ic("chev") + "</span></button>" +
-    '<div class="tiles">' +
-    tile('data-go="free"', "rocket", "FreeBot-марафон", "Первый сайт, бот или дашборд за 1–2 дня. Бесплатно", "wide") +
-    tile('data-go="course"', "cap", "Курс", c.modules + " " + plural(c.modules, "модуль", "модуля", "модулей") + ", " + c.lesson + " " + plural(c.lesson, "урок", "урока", "уроков"), "wide", lockFlag) +
-    tile('data-nav="@parser"', "parser", "Парсер", "Клиенты с карт по нише и городу, скрипты для переписки", "tall") +
-    tile('data-go="eval"', "gallery", "Оценка работ", "Пришли сайт, команда разберёт") +
-    tile('data-go="marathon"', "run", "Марафон", "Первый заказ за " + mara.total + " " + plural(mara.total, "день", "дня", "дней") + ", бесплатно") +
+  return '<section class="view directory"><div class="greeting"><h1>Категории</h1>' + searchButton(false) + '</div>' +
+    courseStart() + '<div class="tiles">' +
+    tile('data-nav="@parser"', "parser", "Парсер клиентов", "Без сайта или бота", "tall parser-tile", '<div class="art">'+scene("parser")+'</div>') +
+    tile('data-nav="@clients"', "case", "Мои клиенты", "Контакты и статусы") +
+    tile('data-go="nav"', "signpost", "С чего начать", "Пошаговый план") +
+    tile('data-go="community"', "users", "C&C Family", "Что внутри, доступ и тарифы", "wide") +
+    tile('data-go="free"', "rocket", "Первый проект", "Собери первый сайт или бот") +
+    tile('data-go="marathon"', "run", "Марафон", "Практика, " + mara.total + " " + plural(mara.total, "день", "дня", "дней") + ", первый день бесплатно") +
     tile('data-go="skills"', "bolt", "Скиллы", ((c.skill || 0) + (c.cskill || 0)) + " " + plural((c.skill || 0) + (c.cskill || 0), "скилл", "скилла", "скиллов") + " для Claude и Codex") +
     tile('data-go="plugins"', "plug", "Плагины", ((c.plugin || 0) + (c.cplugin || 0)) + " " + plural((c.plugin || 0) + (c.cplugin || 0), "плагин", "плагина", "плагинов") + " для Claude и Codex") +
     tile('data-go="list/prompt"', "magic", "Промпты", c.prompt + " " + plural(c.prompt, "промпт", "промпта", "промптов") + " под задачи") +
@@ -529,6 +705,7 @@ function viewSection(kind) {
     api("/api/content?kind=" + kind).then(function (d) { S.cache["list:" + kind] = d.items; render(); }).catch(showError);
     return '<section class="view"><h1>' + meta.title + '</h1><div class="skel" style="height:240px;margin-top:16px"></div></section>';
   }
+  if (kind==="resource" || kind==="material") return library(kind,items);
   var groups = [];
   items.forEach(function (l) {
     var name = l.module || meta.title, g = groups[groups.length - 1];
@@ -553,18 +730,29 @@ function viewSection(kind) {
     (items.length > 30 ? '<div class="segs bar"><i class="' + (R ? "d" : "f") + '" style="flex:0 0 ' + Math.round((R ? done : free.length) / items.length * 100) + '%"></i><i></i></div>' :
       '<div class="segs">' + items.map(function (l) { return '<i class="' + (l.done ? "d" : !l.locked ? "f" : "") + '"></i>'; }).join("") + "</div>") +
     '<p class="muted small">' + (R ? "Пройдено " + done + " из " + items.length : free.length + " из " + items.length + " открыты бесплатно") + "</p></div>";
-  var start = !R && free.length ? "<h2>Начать бесплатно</h2><div class=\"cards\">" + free.map(function (l) {
+  var start = kind !== "lesson" && !R && free.length ? "<h2>Начать бесплатно</h2><div class=\"cards\">" + free.map(function (l) {
     return '<button class="lcard" data-item="' + l.id + '"><span class="sq">' + ic(l.done ? "check" : "doc") + '</span><span class="row-text"><b>' + esc(l.title) + "</b><span>" + esc(where(l)) + "</span></span></button>";
   }).join("") + "</div>" : "";
-  var more = !R && locked.length ? '<div class="card more"><h3>Ещё ' + locked.length + " " + plural(locked.length, u[0], u[1], u[2]) + ' для резидентов</h3><p class="muted">Полная программа открывается сразу после оплаты. Список ниже.</p><button class="btn main" data-go="join">Получить доступ</button></div>' : "";
+  var more = !R && locked.length ? '<div class="card more"><h3>Ещё ' + locked.length + " " + plural(locked.length, u[0], u[1], u[2]) + ' для резидентов</h3><p class="muted">Открой описание и посмотри, что входит в программу.</p><button class="btn main" data-go="join">Получить доступ</button></div>' : "";
   var list = groups.map(function (g) {
     return "<h2>" + esc(g.name) + '</h2><div class="cards">' + g.items.map(function (l, k) {
       var st = l.done ? "Пройдено" : l.locked ? "Для резидентов" : l.free && !R ? "Бесплатно" : (l.minutes ? l.minutes + " мин" : "Открыто");
       return '<button class="nrow' + (l.locked ? " lock" : "") + (l.done ? " done" : "") + '" data-item="' + l.id + '"><span class="num">' + pad2(k + 1) + '</span><span class="row-text"><b>' + esc(l.title) + "</b><span>" + st + '</span></span><span class="row-end">' + ic(l.done ? "check" : l.locked ? "lock" : "play") + "</span></button>";
     }).join("") + "</div>";
   }).join("");
+  if (kind === "lesson") {
+    var next = nextLesson();
+    return '<section class="view course-page"><h1>Курс</h1><p class="lead">' + sub + '</p>' +
+      '<div class="art course-illustration">'+scene("cap")+'</div>'+
+      '<div class="course-progress">Пройдено ' + done + ' из ' + items.length +
+      '<div class="segs">' + items.map(function (l) { return '<i class="' + (l.done ? "d" : "") + '"></i>'; }).join("") + '</div></div>' +
+      (next && !next.done && !next.locked ? '<button class="family-action" data-item="' + next.id + '">' + ic("play") +
+        (done ? "Продолжить курс" : "Начать курс") + "</button>" : "") +
+      (locked.length ? '<button class="course-join" data-go="join">' + ic("lock") + "Открыть все уроки" + ic("chev") + "</button>" : "") +
+      list + "</section>";
+  }
   return '<section class="view section"><h1>' + meta.title + '</h1><p class="lead">' + sub + "</p>" +
-    '<div class="art big">' + badge(meta.icon, true) + "</div>" +
+    '<div class="art big">' + scene(meta.icon, true) + "</div>" +
     '<p class="sec-lead">' + meta.lead + "</p>" + numbers + start + more + list + "</section>";
 }
 // ---------- Скиллы и плагины (как у SGX) ----------
@@ -615,7 +803,7 @@ function viewCatalog(base) {
     g.items.push(i);
   });
   var free = items.filter(function (i) { return i.free; });
-  var chips = [["all", "Все"], ["free", "Бесплатные"]].concat(groups.map(function (g) { return [g.name, g.name === SITES ? "Для сайтов" : g.name === TOP ? "Strix и UI Skills" : g.name]; }));
+  var chips = [["all", "Все"]].concat(free.length ? [["free","Бесплатные"]] : []).concat(groups.map(function (g) { return [g.name, g.name === SITES ? "Для сайтов" : g.name === TOP ? "Strix и UI Skills" : g.name]; }));
   var groupHtml = function (g) {
     var open = g.items.filter(function (i) { return !i.locked; }), locked = g.items.filter(function (i) { return i.locked; });
     var rows = g.name === AUTHOR || !locked.length ? g.items.map(catRow).join("") : open.map(catRow).join("") + catMore(locked, meta);
@@ -661,12 +849,12 @@ function viewItem(id) {
   var plain = /^(c?skill|c?plugin|guide|free)$/.test(item.kind);
   if (item.locked) {
     var reason = item.closed_reason;
-    return '<section class="view lesson">' + head + (plain ? "" : badgeArt(item, true)) +
+    return '<section class="view lesson">' + head + (item.media && item.media.length ? gallery(item.media,item.id) : item.kind==="material" ? paper(item) : plain ? "" : lessonArt(item,true)) +
       (item.intro ? '<div class="md"><p>' + inline(esc(item.intro)) + "</p></div>" : "") +
       (item.outline && item.outline.length ? "<h2>Что внутри</h2><ul class=\"outline\">" + item.outline.map(function (o) { return "<li>" + ic("lock") + esc(o) + "</li>"; }).join("") + "</ul>" : "") +
-      '<p class="blurred">Здесь продолжение: пошаговые действия, примеры и готовые формулировки, которые можно сразу применить в работе с клиентом.</p>' +
+
       (reason ? '<div class="locked-card">' + ic("calendar") + "<h3>" + esc(reason) + "</h3><p>Марафон идёт по дню в день: так задания успевают сработать.</p><button class=\"btn main\" data-go=\"marathon\">К марафону</button></div>"
-        : '<div class="locked-card">' + ic("lock") + "<h3>" + (item.kind === "lesson" ? "Урок для резидентов" : /skill$/.test(item.kind) && item.module === AUTHOR ? "Авторский скилл C&amp;C" : /plugin$/.test(item.kind) && item.module === AUTHOR ? "Авторский плагин C&amp;C" : "Открыто резидентам") + "</h3><p>Откроется сразу после оплаты вместе с курсом, парсером, скиллами, плагинами и чатом резидентов.</p><button class=\"btn main\" data-go=\"join\">Стать резидентом</button></div>") +
+        : '<div class="locked-card">' + ic("lock") + "<h3>" + (item.kind === "lesson" ? "Урок для резидентов" : /skill$/.test(item.kind) && item.module === AUTHOR ? "Авторский скилл C&amp;C" : /plugin$/.test(item.kind) && item.module === AUTHOR ? "Авторский плагин C&amp;C" : "Открыто резидентам") + "</h3><p>Вступи в C&amp;C Family, чтобы продолжить обучение и получить доступ к инструментам, парсеру и чату резидентов.</p><button class=\"btn main\" data-go=\"join\">Стать резидентом</button></div>") +
       "</section>";
   }
   if (item.kind === "free") {
@@ -686,7 +874,7 @@ function viewItem(id) {
       '<button class="btn" data-act="share" data-id="' + item.id + '">Переслать</button>' +
       '<button class="btn line" data-go="' + (isSkill ? "skills" : "plugins") + '">' + (isSkill ? "Все скиллы" : "Все плагины") + "</button></section>";
   }
-  return '<section class="view lesson">' + head + (item.media && item.media.length ? gallery(item.media, item.id) : plain ? "" : badgeArt(item, false)) +
+  return '<section class="view lesson">' + head + (item.media && item.media.length ? gallery(item.media, item.id) : plain ? "" : lessonArt(item, false)) +
     '<div class="md">' + md(item.body) + "</div>" +
     nextBlock +
     '<button class="btn" data-act="done" data-id="' + item.id + '">' + (item.done ? ic("check") + "Пройдено" : "Отметить пройденным") + "</button>" +
@@ -706,6 +894,7 @@ function freePath() {
   return S.freePath;
 }
 function viewFree() {
+  if (!resident()) return '<section class="view"><h1>Первый проект</h1><p class="lead">За два дня собери сайт, бота для записи или панель управления для клиента.</p><div class="art big">'+scene("rocket",true)+'</div><div class="locked-card"><h3>Практика для резидентов</h3><p>Выбери проект и получи готовое задание, промпт и инструкции по запуску.</p><button class="btn main" data-go="join">Вступить в C&amp;C Family</button></div></section>';
   var items = S.cache["list:free"];
   if (!items) {
     api("/api/content?kind=free").then(function (d) { S.cache["list:free"] = d.items; render(); }).catch(showError);
@@ -715,8 +904,8 @@ function viewFree() {
   var start = by.start || {}, done = by.done, path = freePath(), chosen = by[path];
   var finished = chosen && chosen.done;
   var stepCls = function (isDone, isNow) { return isDone ? "done" : isNow ? "now" : ""; };
-  return '<section class="view navpage freebot"><h1>FreeBot-марафон</h1><p class="lead">Первый сайт, бот или дашборд за 1–2 дня. Бесплатно и без опыта</p>' +
-    '<div class="art big">' + badge("rocket", true) + "</div>" +
+  return '<section class="view navpage freebot"><h1>FreeBot-марафон</h1><p class="lead">Первый сайт, бот или дашборд за 1–2 дня. Пошаговая практика для резидентов</p>' +
+    '<div class="art big">' + scene("rocket", true) + "</div>" +
     '<ol class="stairs">' +
       '<li class="' + stepCls(start.done, !start.done) + '"><i class="n">' + (start.done ? ic("check") : "1") + '</i><div class="st-card"><b>' + ic("tools") + esc(start.title || "Подготовка") + "</b>" +
         "<p>VPN, установка Claude или Codex и проверка, что всё работает. 30–40 минут.</p>" +
@@ -743,7 +932,7 @@ function viewChat() {
   var R = resident();
   var tile = function (icon, title, text) { return '<div class="tile"><div class="tile-top">' + ic(icon) + "</div><div><h3>" + title + "</h3><p>" + text + "</p></div></div>"; };
   return '<section class="view chatpage"><h1>Чат резидентов</h1><p class="lead">Закрытый чат единомышленников C&amp;C Family</p>' +
-    '<div class="art big">' + badge("chats", true) + "</div>" +
+    '<div class="art big">' + scene("chats", true) + "</div>" +
     '<p class="sec-lead">Здесь резиденты помогают друг другу, общаются и делятся результатами: первыми заказами, сайтами, ботами и цифрами. Вопрос, на котором застрял один, другой уже решал на прошлой неделе.</p>' +
     '<div class="tiles inside">' +
       tile("question", "Помощь", "Застрял с ботом, деплоем или клиентом — спроси, ответят те, кто уже прошёл") +
@@ -784,11 +973,11 @@ function viewNavigation() {
   var steps = [
     { done: true, icon: "compass", title: "Ты здесь", text: "C&amp;C Family — закрытое сообщество про вайбкодинг. Учишься делать сайты и ботов вместе с нейросетями и продаёшь их местному бизнесу. Код пишет нейросеть, ты ставишь задачу и проверяешь." },
     { done: !!(S.cache["list:free"] || []).filter(function (i) { return i.module !== "start" && i.module !== "done" && i.done; }).length, icon: "rocket",
-      title: "Пройди FreeBot-марафон", text: "1–2 дня, бесплатно: ставишь VPN и Claude или Codex, выбираешь сайт, бота или дашборд и делаешь первый проект по готовому промпту.",
+      title: "Пройди FreeBot-марафон", text: "За 1–2 дня ставишь VPN и Claude или Codex, выбираешь сайт, бота или дашборд и делаешь первый проект по готовому промпту.",
       btn: '<button class="pill" data-go="free">Начать</button>' },
     { done: started, icon: "cap", title: "Прочитай первый урок", text: "«" + esc(first.title || "Что такое вайбкодинг") + "» — 7 минут. Объясняет, чем ты будешь заниматься и почему это работает.",
       btn: '<button class="pill" data-item="' + (first.id || "") + '">Читать</button>' },
-    { done: b.marathon.done > 0, icon: "run", title: "Пройди марафон «Первый заказ»", text: b.marathon.total + " дней по 20–40 минут. Бесплатно. Каждый день — одно задание, к концу недели у тебя первое сообщение клиенту.",
+    { done: b.marathon.done > 0, icon: "run", title: "Пройди марафон «Первый заказ»", text: b.marathon.total + " дней по 20–40 минут. Первое задание бесплатно. Каждый день — одно задание, к концу недели у тебя первое сообщение клиенту.",
       btn: '<button class="pill" data-go="marathon">Открыть</button>' },
     { icon: "bolt", title: "Поставь скиллы и плагины", text: "Отдельно для Claude Code и для Codex. Начни с памятки и раздела «Strix и UI Skills»: безопасность и аккуратный интерфейс.",
       btn: '<button class="pill" data-go="skills">Скиллы</button><button class="pill ghost" data-go="plugins">Плагины</button>' },
@@ -796,8 +985,6 @@ function viewNavigation() {
       btn: '<button class="pill" data-go="list/prompt">Промпты</button>' },
     { icon: "parser", title: "Найди клиента и напиши ему", text: "Парсер находит бизнесы без сайта по нише и городу. Во вкладке «Скрипты» — готовые сообщения, а свои варианты сохраняются в библиотеку.",
       btn: '<button class="pill" data-nav="@parser">Парсер</button>' },
-    { icon: "gallery", title: "Покажи работу команде", text: "Пришли сайт в «Оценку работ» — команда разберёт и скажет, что поправить перед отправкой клиенту.",
-      btn: '<button class="pill" data-go="eval">Оценка работ</button>' },
     { done: R, icon: "chats", title: R ? "Заходи в чат резидентов" : "Стань резидентом", text: R ? "Помогаем друг другу, делимся результатами и разбираем работы." : "Открываются весь курс, авторские скиллы и плагины, парсер без ограничений и чат резидентов.",
       btn: R ? '<button class="pill" data-go="chat">Чат</button>' : '<button class="pill" data-go="join">Что входит</button>' }
   ];
@@ -828,125 +1015,18 @@ function viewMarathon() {
   var m = S.boot.marathon;
   var pct = m.total ? Math.round(m.done / m.total * 100) : 0;
   var cur = m.current;
-  return '<section class="view"><h1>Марафон «Первый заказ»</h1><p class="lead">' + m.total + " " + plural(m.total, "день", "дня", "дней") + " по 20–40 минут. Бесплатно для всех. Новый день открывается на следующий день после выполненного.</p>" +
+  return '<section class="view"><h1>Марафон «Первый заказ»</h1><p class="lead">' + m.total + " " + plural(m.total, "день", "дня", "дней") + " по 20–40 минут. Первое задание бесплатно. У резидентов следующий день открывается наутро после выполнения предыдущего.</p>" +
     '<div class="mara-head"><div class="ringp" style="--p:' + pct + '"><b>' + m.done + "/" + m.total + "</b></div><div>" +
     (cur ? "<h3>День " + cur.day + ": " + esc(cur.title) + '</h3><p class="muted small" style="margin:0">' + (cur.open ? "Открыт, можно начинать" : esc(cur.reason)) + "</p>" :
       "<h3>Марафон пройден</h3><p class=\"muted small\" style=\"margin:0\">Повторяй эту неделю, пока не возьмёшь заказ.</p>") + "</div></div>" +
+    (cur && cur.locked ? '<button class="family-action" data-go="join">Открыть весь марафон</button>' : "") +
     (cur && cur.open ? '<div class="cta-row"><button class="btn glow" data-item="' + cur.id + '">' + ic("bolt") + "Открыть день " + cur.day + "</button></div>" : "") +
+    '<div class="segs">' + m.days.map(function (d) { return '<i class="' + (d.done ? "d" : d.open ? "f" : "") + '"></i>'; }).join("") + '</div>' +
+    '<div class="marathon-links"><button class="chip" data-nav="@parser">Найти клиентов</button><button class="chip" data-nav="@clients">Мои клиенты</button><button class="chip" data-nav="list/material">Материалы</button></div>' +
     '<h2>Все дни</h2><div class="rows">' + m.days.map(function (d) {
       var now = cur && cur.id === d.id;
       return '<button class="row day' + (d.done ? " done" : "") + (!d.open ? " lock" : "") + (now ? " now" : "") + '" data-item="' + d.id + '"><span class="ava">' + (d.done ? ic("check") : d.day) + '</span><span class="row-text"><b>' + esc(d.title) + "</b><span>" + esc(d.open || d.done ? d.subtitle : d.reason) + '</span></span><span class="row-end">' + (d.open ? ic("chev") : ic("lock")) + "</span></button>";
     }).join("") + "</div></section>";
-}
-
-// ---------- Оценка работ ----------
-
-function viewEval() {
-  var e = S.eval;
-  if (!e) {
-    api("/api/eval").then(function (d) { S.eval = d; render(); }).catch(showError);
-    return '<section class="view"><h1>Оценка работ</h1><div class="skel" style="height:300px;margin-top:18px"></div></section>';
-  }
-  var q = e.quota;
-  var status = { "new": "в очереди", work: "смотрим", done: "готово", rejected: "отклонено" };
-  var thumbs = S.files.map(function (f, i) {
-    return '<div class="thumb">' + (f.type.indexOf("video") === 0 ? '<video src="' + f.url + '" muted playsinline></video>' : '<img src="' + f.url + '" alt="">') +
-      '<button data-act="unfile" data-i="' + i + '" aria-label="Убрать">' + ic("close") + "</button></div>";
-  }).join("");
-  var canAdd = S.files.length < e.max_files;
-  var lead = e.ai ? "Пришли скриншоты сайта и ссылку. Нейронка за минуту поставит оценку от 1 до 5 и напишет, чего не хватает и где ошибки. Потом работу посмотрит команда." :
-    "Пришли скриншоты или видео сайта — команда разберёт по пяти пунктам и подскажет, что улучшить. Ответ придёт в чат с ботом.";
-  var pending = e.reviews.some(function (r) { return r.ai_status === "pending"; });
-  if (pending) { clearTimeout(S.evalPoll); S.evalPoll = setTimeout(function () { if (route().name === "eval") { api("/api/eval").then(function (d) { S.eval = d; render(); }).catch(function () {}); } }, 8000); }
-  return '<section class="view"><h1>Оценка работ</h1><p class="lead">' + lead + "</p>" +
-    '<div class="card"><div class="kv" style="border:0;padding:0"><span>Доступно оценок</span><b>' + q.available + "</b></div>" +
-    (q.credits ? '<p class="muted small" style="margin:6px 0 0">Бесплатных: ' + q.free_left + ", от тарифа: " + q.credits + "</p>" : "") + "</div>" +
-    (q.available > 0 ?
-      '<input type="file" id="files" accept="image/*,video/*" multiple hidden>' +
-      (S.files.length ? '<div class="thumbs">' + thumbs + (canAdd ? '<button class="thumb add" data-act="pick" aria-label="Добавить">' + ic("plus") + "</button>" : "") + "</div>" :
-        '<button class="drop" data-act="pick">' + ic("gallery_add") + "<b>Выбрать скриншоты или видео</b><span>До " + e.max_files + " файлов: главный экран, пару страниц и вид с телефона</span></button>") +
-      '<label class="field"><span>Ссылка на сайт, если есть</span><input class="input" id="ev-url" inputmode="url" placeholder="mysite.ru" value="' + esc(S.evUrl || "") + '"></label>' +
-      '<label class="field"><span>Что важно оценить</span><textarea class="input" id="ev-comment" placeholder="Например: понятно ли, куда нажать, чтобы записаться">' + esc(S.evComment || "") + "</textarea></label>" +
-      '<div class="upbar" id="upbar" hidden><i></i></div>' +
-      '<div class="cta-row"><button class="btn main" data-act="send-eval"' + (S.files.length ? "" : " disabled") + ">Отправить на оценку</button></div>"
-      : '<div class="locked-card">' + ic("gallery") + "<h3>Оценки закончились</h3><p>Резиденты получают " + "новые оценки с каждой оплатой тарифа.</p>" + (resident() ? '<button class="btn" data-act="support">Написать в поддержку</button>' : '<button class="btn main" data-go="join">Стать резидентом</button>') + "</div>") +
-    (e.reviews.length ? '<h2>Мои заявки</h2><div class="rows">' + e.reviews.map(function (r) {
-      var ai = r.ai_status === "done" && r.ai_score ? '<span class="aiscore s' + r.ai_score + '">' + r.ai_score + "/5</span>" :
-        r.ai_status === "pending" ? '<span class="status">нейронка смотрит…</span>' : "";
-      return '<button class="row" data-review="' + r.id + '"><span class="ava">' + ic("gallery") + '</span><span class="row-text"><b>Заявка #' + r.id + "</b><span>" + esc(r.url || "без ссылки") +
-        " · команда: " + (status[r.status] || r.status) + (r.status === "done" && r.total != null ? " " + r.total + "/10" : "") + "</span></span>" + ai + "</button>";
-    }).join("") + "</div>" : "") +
-    "</section>";
-}
-
-function aiBlock(a) {
-  if (!a || a.status === "") return "";
-  if (a.status === "pending") return '<div class="card"><p class="muted" style="margin:0">Нейронка смотрит работу, обычно это занимает до минуты.</p></div>';
-  if (a.status === "error") return '<div class="card"><p class="muted" style="margin:0">Автоматическая оценка не получилась. Команда посмотрит работу вручную.</p></div>';
-  function list(title, rows) {
-    return rows && rows.length ? "<h3>" + title + '</h3><ul class="ailist">' + rows.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>" : "";
-  }
-  var dots = "";
-  for (var i = 1; i <= 5; i++) dots += '<i class="' + (i <= a.score ? "on" : "") + '"></i>';
-  return '<div class="card aicard"><div class="aihead"><b class="aiscore big s' + a.score + '">' + a.score + '<small>/5</small></b><div><span class="aidots">' + dots + "</span>" +
-    '<p class="notr">' + esc(a.verdict) + "</p></div></div>" +
-    '<div class="notr">' + list("Что хорошо", a.good) + list("Чего не хватает", a.missing) + list("Где может быть ошибка", a.errors) + list("Что сделать первым", a.advice) + "</div>" +
-    '<p class="muted small" style="margin:12px 0 0">Оценку поставила нейронка. Она видит только скриншоты и код страницы, поэтому может ошибаться.</p></div>';
-}
-function reviewSheet(id) {
-  sheet('<h2>Заявка #' + id + '</h2><div class="skel" style="height:200px"></div>');
-  api("/api/eval/" + id).then(function (r) {
-    sheet('<h2>Заявка #' + r.id + "</h2>" + (r.url ? '<p class="muted small notr" style="margin:-6px 0 12px">' + esc(r.url) + "</p>" : "") + (aiBlock(r.ai) || '<p class="muted">Работу смотрит команда, ответ придёт в чат с ботом.</p>'));
-  }).catch(function (e) { closeSheet(); toast(e.message); });
-}
-
-function addFiles(list) {
-  var max = S.eval ? S.eval.max_files : 10;
-  Array.prototype.forEach.call(list, function (f) {
-    if (S.files.length >= max) return;
-    if (!/^(image|video)\//.test(f.type)) { toast("Подходят только картинки и видео"); return; }
-    if (f.size > 20 * 1024 * 1024) { toast("«" + f.name + "» больше 20 МБ"); return; }
-    S.files.push({ file: f, type: f.type, url: URL.createObjectURL(f) });
-  });
-  render();
-}
-
-function sendEval() {
-  saveEvalFields();
-  var total = S.files.reduce(function (s, f) { return s + f.file.size; }, 0);
-  if (total > 60 * 1024 * 1024) { toast("Вместе файлы больше 60 МБ — убери пару"); return; }
-  var fd = new FormData();
-  S.files.forEach(function (f) { fd.append("files", f.file, f.file.name); });
-  fd.append("url", S.evUrl || "");
-  fd.append("comment", S.evComment || "");
-  var btn = $('[data-act="send-eval"]'), bar = $("#upbar");
-  btn.disabled = true; btn.textContent = "Отправляю…";
-  bar.hidden = false;
-  var x = new XMLHttpRequest();
-  x.open("POST", "/api/eval/submit");
-  x.setRequestHeader("X-Init-Data", tg && tg.initData ? tg.initData : "");
-  x.upload.onprogress = function (e) { if (e.lengthComputable) bar.firstChild.style.width = Math.round(e.loaded / e.total * 100) + "%"; };
-  x.onload = function () {
-    var data = {};
-    try { data = JSON.parse(x.responseText); } catch (e) {}
-    if (x.status >= 200 && x.status < 300) {
-      haptic("ok");
-      S.files.forEach(function (f) { URL.revokeObjectURL(f.url); });
-      S.files = []; S.evUrl = ""; S.evComment = ""; S.eval = null;
-      toast(data.ai ? "Заявка #" + data.id + " отправлена. Оценка нейронки будет через минуту" : "Заявка #" + data.id + " отправлена. Ответ придёт в чат с ботом");
-      render();
-    } else {
-      var d = data.detail; toast((d && d.message) || d || "Не получилось отправить");
-      btn.disabled = false; btn.textContent = "Отправить на оценку"; bar.hidden = true;
-    }
-  };
-  x.onerror = function () { toast("Нет связи с сервером"); btn.disabled = false; btn.textContent = "Отправить на оценку"; bar.hidden = true; };
-  x.send(fd);
-}
-function saveEvalFields() {
-  var u = $("#ev-url"), c = $("#ev-comment");
-  if (u) S.evUrl = u.value.trim();
-  if (c) S.evComment = c.value.trim();
 }
 
 // ---------- Сообщество и тарифы ----------
@@ -983,18 +1063,13 @@ function compareTable(tariffs) {
     "</tbody></table></div>";
 }
 
-function tariffCard(t) {
-  var per = t.days ? " / " + (t.days === 30 ? "месяц" : t.days + " " + plural(t.days, "день", "дня", "дней")) : " навсегда";
-  var tag = !t.active ? '<span class="tariff-tag">' + ic("lock") + "Закрыто" + "</span>" :
-    t.weekly_seats ? '<span class="tariff-tag">' + (t.seats_left > 0 ? "Мест на неделе: " + t.seats_left : "Мест нет до понедельника") + "</span>" :
-    (t.badge ? '<span class="tariff-tag">' + esc(t.badge) + "</span>" : "");
-  var sel = S.tariff === t.id && t.available;
-  return '<button class="tariff' + (sel ? " sel" : "") + (!t.available ? " off" : "") + '" data-tariff="' + t.id + '">' +
-    '<div class="tariff-head"><span>' + esc(t.title) + "</span>" + tag + "</div>" +
-    '<div class="price">' + (t.active ? money(t.price) : "Скоро откроется") + (t.active && usd(t) ? '<span class="usd">' + usd(t) + "</span>" : "") + (t.active ? "<small>" + per + "</small>" : "") + "</div>" +
-    '<div class="muted small">' + esc(t.subtitle) + "</div>" +
-    "<ul>" + (t.features || []).map(function (f) { return "<li>" + ic("check") + "<span>" + esc(f) + "</span></li>"; }).join("") + "</ul>" +
-    (t.note ? '<p class="note">' + esc(t.note) + "</p>" : "") + "</button>";
+function checkout() {
+  var t = S.boot.tariffs.find(function (t) { return t.id === S.tariff && t.available; });
+  if (!t) return '<p class="muted">Сейчас нет открытых тарифов.</p>';
+  return '<details class="plan-info"><summary>' + esc(t.subtitle || t.title) + '</summary>' +
+    (t.weekly_seats ? '<p>Осталось мест на неделе — ' + t.seats_left + '</p>' : "") +
+    '<ul class="checks">' + (t.features || []).map(function (v) { return check(esc(v)); }).join("") +
+    '</ul>' + (t.note ? '<p>' + esc(t.note) + '</p>' : "") + '</details>' + payButtons();
 }
 
 function payButtons() {
@@ -1012,61 +1087,71 @@ function payButtons() {
   return out;
 }
 
-function viewCommunity(scrollTo) {
+function productStory() {
+  var steps = [
+    ["Собрать сайт", "tools", "Начни с задачи для ИИ", "Допустим, ты хочешь сделать сайт для кофейни. В библиотеке есть примеры страниц, шрифты и готовые задания для Claude и Codex. Подключи скиллы для дизайна, собери меню и проверь, удобно ли сделать заказ с телефона.", "Посмотреть скиллы", "skills"],
+    ["Найти клиента", "parser", "Кому пригодится этот сайт?", "Выбери Дублин и нишу «Кофейни». Парсер соберёт компании, у которых в найденных источниках нет ссылки на сайт. В карточке увидишь доступные телефоны и соцсети. Проверь профиль и посмотри, как кофейня принимает заказы.", "Посмотреть парсер", "@parser"],
+    ["Написать", "chats", "Покажи, как упростить заказ", "Если меню спрятано в старых публикациях, покажи владельцу, как оно может выглядеть на одной странице. В карточке клиента есть подсказки для первого сообщения. Сохрани ответ и договорённости в разделе «Мои клиенты».", "Посмотреть материалы", "list/material"]
+  ];
+  var index = S.storyIndex || 0, current = steps[index];
+  return '<div class="story-tabs" role="group" aria-label="Этап проекта">' + steps.map(function(step,i){
+    return '<button aria-pressed="'+(i===index)+'" data-story="'+i+'">'+step[0]+'</button>';
+  }).join("") + '</div><div class="story-example" aria-live="polite"><div class="art">'+scene(current[1])+'</div><div><h3>'+current[2]+
+    '</h3><p>'+current[3]+'</p><button class="pill" data-nav="'+current[5]+'">'+current[4]+ic("arrow")+'</button></div></div>';
+}
+function viewCommunity(join) {
   var c = S.boot.counts, n = S.boot.community.members, tariffs = S.boot.tariffs;
-  if (!S.tariff) S.tariff = (tariffs.filter(function (t) { return t.available; })[0] || tariffs[0]).id;
+  if (!tariffs.some(function (t) { return t.available && t.id === S.tariff; })) S.tariff = (tariffs.find(function (t) { return t.available; }) || {}).id;
   var a = me().access;
   var inside = [
     ["cap", "Курс с нуля", c.lesson + " уроков: от первого промпта до сайта, за который платят"],
-    ["parser", "Парсер клиентов", "Бизнесы с телефонами по нише и городу и скрипты для переписки"],
+    ["parser", "Парсер клиентов", "Бизнесы с открытыми контактами и подсказки для переписки"],
     ["users", "AI-офис", (c.agent || 0) + " помощников с готовыми ролями для Claude и ChatGPT"],
-    ["gallery", "Оценка работ", "Команда разбирает твой сайт и говорит, что улучшить"],
-    ["run", "Марафон", "Первый заказ за " + c.marathon + " дней, по заданию в день"],
+    ["run", "Марафон", "Практика на " + c.marathon + " дней от выбора ниши до разговора о цене"],
     ["bolt", "Скиллы и плагины", ((c.skill || 0) + (c.cskill || 0)) + " скиллов и " + ((c.plugin || 0) + (c.cplugin || 0)) + " плагинов для Claude и Codex"],
     ["magic", "Промпты", (c.prompt || 0) + " проверенных постановок задач"],
     ["doc", "Материалы", "Бриф, договор, деплой, абонентка"],
     ["chats", "Чат резидентов", "Помогаем друг другу и делимся результатами"]
   ];
   var reviews = S.boot.reviews || [];
-  var html = '<section class="view">' +
-    '<div class="hero" style="margin-top:14px"><div class="slides"><div class="slide s-logo"><div class="capsule"><span class="bird">' + BIRD + "</span><b>C&amp;C Family</b></div>" + video("intro") +
-    '<div class="slide-foot"><span class="swap"><i>' + membersText(n) + "</i><i>Количество мест ограничено</i></span>" + (a.resident ? '<span class="pill">Ты резидент</span>' : '<button class="pill" data-act="to-tariffs">Оплатить</button>') + "</div></div></div></div>" +
-    "<h1>C&amp;C Family</h1><p class=\"lead\">Закрытое сообщество про вайбкодинг и нейросети. Учишься с нуля, собираешь сайты и ботов вместе с агентами и продаёшь их местному бизнесу.</p>" +
-    "<h2>Что внутри</h2><div class=\"tiles inside\">" + inside.map(function (t) {
-      return '<div class="tile"><div class="tile-top">' + ic(t[0]) + "</div><div><h3>" + t[1] + "</h3><p>" + t[2] + "</p></div></div>";
-    }).join("") + "</div>" +
-    "<h2>Как это работает</h2><div class=\"steps\">" +
-      step("cap", "Учишься", "Курс, словарь и промпты с нуля") + arrow() +
-      step("code", "Собираешь", "Сайты и боты вместе с нейросетью") + arrow() +
-      step("parser", "Находишь клиентов", "Парсер приносит бизнесы без сайта") + arrow() +
-      step("chat", "Пишешь по скриптам", "Готовые сообщения и разговор о цене") + arrow() +
-      '<div class="step goal">' + ic("wallet") + "<div><b>Проект, за который платят</b><span>Сайт или бот для реального бизнеса</span></div></div>" +
-    "</div>" +
+  var html = '<section class="view community"><div class="about-top"><div><h1>C&amp;C Family</h1>'+cover(true)+'</div>'+
+    '<div class="about-message"><h2>Вайбкодить проще, когда знаешь, чем пользоваться и где искать клиентов</h2>'+
+    '<p class="summary">В C&amp;C Family я собрал инструменты, которыми пользуюсь сам и которые используют опытные вайбкодеры. Здесь ты увидишь, что подключить к Claude или Codex, как собрать сайт или бота и кому предложить свой проект.</p>'+
+    '<button data-act="to-tariffs" class="family-action">'+(a.resident?"Мой доступ":"Вступить в C&amp;C Family")+ic("arrow")+'</button></div></div>'+
+    '<h2>Что будет у тебя под рукой</h2><div class="tool-choices">'+
+      '<button data-nav="skills">'+ic("bolt")+'<b>Скиллы и плагины</b><span>Настрой ИИ под задачу. Улучши дизайн, проверь интерфейс и подготовь проект к запуску.</span></button>'+
+      '<button data-nav="list/prompt">'+ic("magic")+'<b>Промпты и примеры</b><span>Выбери основу под проект и адаптируй под клиента. Внутри есть задания для сайтов, ботов и текстов.</span></button>'+
+      '<button data-nav="@parser">'+ic("parser")+'<b>Поиск клиентов</b><span>Ищи бизнесы по городу и нише, проверяй контакты и решай, что стоит предложить каждому.</span></button></div>'+
+    '<h2>Как это работает на примере кофейни</h2><div id="story">'+productStory()+'</div>'+
+    '<div class="about-guidance"><h2>С чего начать</h2><p><b>Если ты только пробуешь вайбкодинг,</b> открой вводный урок и выбери направление. В курсе соберёшь проект шаг за шагом. В марафоне разберёшься, как перейти от примера к разговору с заказчиком.</p>'+
+    '<p><b>Если уже делаешь проекты,</b> начни с библиотеки и парсера. Подбери инструменты под текущую задачу, найди бизнесы в своей нише и обсуди сложные моменты в чате резидентов.</p></div>'+
+    '<details id="inside"><summary>Всё, что входит в C&amp;C Family</summary><div class="tiles inside">'+inside.map(function(t) {
+      return '<div class="tile"><div class="tile-top">'+ic(t[0])+'</div><div><h3>'+t[1]+'</h3><p>'+t[2]+'</p></div></div>';
+    }).join("")+'</div></details><div class="buy-area">'+
+    '<div class="find-head"><h2 id="tariffs">Тарифы</h2><button class="chip" data-compare aria-controls="compare" aria-expanded="false">Сравнить</button></div>' +
+    '<div id="compare" hidden>' + compareTable(tariffs) + '</div>' +
+    (a.resident ? '<p class="muted">Ты резидент. ' + (a.forever ? "Доступ навсегда." : a.until ? "Доступ до " + fmtDate(a.until) : "Доступ через группу.") + '</p>' : '') +
+    '<div class="plan-list">' + tariffs.map(function (t) {
+      return '<button class="plan" data-tariff="' + esc(t.id) + '" aria-pressed="' + (S.tariff === t.id) +
+        '" ' + (t.available ? "" : "disabled") + '><span class="row-text"><b>' + esc(t.title) + '</b><span>' +
+        (t.days ? t.days + ' ' + plural(t.days, "день", "дня", "дней") : "Навсегда") + (t.badge ? " · " + esc(t.badge) : "") +
+        '</span></span><b>' + (t.available ? money(t.price) : t.active ? "Нет мест" : "Закрыт") + '</b>' + ic(t.available ? "chev" : "lock") + '</button>';
+    }).join("") + '</div>' +
+    '<div id="paybox">' + checkout() + '</div>' +
+    '<button class="paid-row" data-act="check-access"><span class="ava">' + ic("shield") + '</span><span><b>Проверить доступ</b><span>Если уже оплатили участие</span></span><span class="chevr">' + ic("chev") + '</span></button>' +
+    '</div>' +
     (reviews.length ? '<h2>Отзывы</h2><div class="reviews">' + reviews.map(function (r) {
       return '<div class="review"><p>' + esc(r.text) + "</p><b>" + esc(r.name) + "</b><span>" + esc(r.role) + "</span></div>";
     }).join("") + "</div>" : "") +
-    "<h2>Кому зайдёт</h2><ul class=\"checks\">" +
-      check("Только заходишь в нейросети и не хочешь месяцами сидеть на туториалах") +
-      check("Фрилансеру, которому надоело работать за копейки") +
-      check("Дизайнеру или маркетологу, который хочет собирать продукты сам") +
-      check("Тому, кто уже пробует вайбкодить, но не понимает, как продавать") +
-    "</ul>" +
-    '<h2>Чего не обещаем</h2><div class="card"><p style="margin:0">Сеньором за неделю ты не станешь, и деньги сами не придут. C&amp;C даёт систему: что делать, в каком порядке и где брать клиентов. Дальше — твои руки и регулярность.</p></div>' +
-    '<h2>Что входит</h2><div id="compare">' + compareTable(tariffs) + "</div>" +
-    '<h2 id="tariffs">Тарифы</h2>' +
-    (a.resident ? '<div class="card ring"><h3>Ты резидент</h3><p class="muted" style="margin:0">' + (a.forever ? "Доступ навсегда." : a.until ? "Доступ до " + fmtDate(a.until) + ". Продлить можно ниже — дни добавятся." : "Доступ через закрытую группу.") + "</p></div>" : "") +
-    tariffs.map(tariffCard).join("") +
-    '<div id="paybox">' + payButtons() + "</div>" +
-    '<button class="paid-row" data-act="check-access"><span class="ava">' + ic("check") + '</span><span><b>Я уже оплатил</b><span>Проверим оплату и участие в группе, доступ откроется сразу</span></span><span class="chevr">' + ic("chev") + "</span></button>" +
-    "<h2>Бесплатно до оплаты</h2><div class=\"tags\">" + S.boot.lessons.filter(function (l) { return l.free; }).map(function (l) {
+    '<h2>Остались вопросы?</h2><details class="about-faq"><summary>Что нужно для начала?</summary><p>Для первого урока достаточно Telegram. Для практики удобнее компьютер с доступом к выбранному ИИ. Сторонние сервисы могут требовать собственную подписку.</p></details>'+
+    '<details class="about-faq"><summary>Парсер сам пишет клиентам?</summary><p>Нет. Ты видишь источник, доступные контакты и черновик. Проверяешь компанию и сам решаешь, кому и что написать. Ответ или заказ заранее гарантировать нельзя.</p></details>'+
+    '<details class="about-faq"><summary>Что произойдёт после оплаты?</summary><p>После подтверждения платежа бот пришлёт сообщение с доступом. Если статус не обновился, нажми «Проверить доступ» под тарифами.</p></details>'+
+    "<h2>Попробуй бесплатно</h2><div class=\"tags\">" + S.boot.lessons.filter(function (l) { return l.free; }).map(function (l) {
       return '<button class="chip" data-item="' + l.id + '">' + esc(l.title) + "</button>";
-    }).join("") + '<button class="chip" data-go="marathon">Марафон «Первый заказ»</button></div>' +
+    }).join("") + '<button class="chip" data-go="marathon">День 1 марафона</button></div>' +
     "</section>";
-  if (scrollTo) setTimeout(function () { var el = $("#tariffs"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 80);
   return html;
 }
-function step(icon, title, sub) { return '<div class="step">' + ic(icon) + "<div><b>" + title + "</b><span>" + sub + "</span></div></div>"; }
-function arrow() { return '<div class="step-arrow">' + ic("arrow") + "</div>"; }
 function stat(v, label) { return '<div class="stat"><b>' + esc(v) + "</b><span>" + label + "</span></div>"; }
 function check(t) { return "<li>" + ic("check") + "<span>" + t + "</span></li>"; }
 
@@ -1128,7 +1213,7 @@ function viewProfile() {
   var status = a.admin ? "Админ" : a.resident ? "Резидент" : "Гость";
   var accessText = a.resident ?
     (a.forever ? "Доступ навсегда." : a.until ? "Доступ до " + fmtDate(a.until) + "." : "Доступ через закрытую группу.") + " Все уроки, парсер и скрипты открыты." :
-    "Открытые уроки, марафон и бесплатные материалы уже доступны. Полный доступ — у резидентов сообщества.";
+    "Попробуй первый урок и первое задание марафона. Остальные материалы и поиск клиентов доступны резидентам.";
   return '<section class="view"><h1>Профиль</h1>' +
     '<div class="me">' + avatar(true) + "<div><b>" + esc(m.name + (m.last_name ? " " + m.last_name : "")) + "</b><span>" + status + "</span></div></div>" +
     '<div class="card"><h3>Доступ к C&amp;C Family</h3><p class="muted">' + accessText + "</p>" +
@@ -1156,15 +1241,16 @@ function viewNotFound() {
 
 // ---------- Админка ----------
 
-var ATABS = [["overview", "Обзор"], ["users", "Люди"], ["works", "Работы"], ["payments", "Оплаты"], ["tariffs", "Тарифы"], ["content", "Материалы"], ["broadcast", "Рассылка"], ["texts", "Тексты"], ["settings", "Ещё"]];
+var ATABS = [["overview", "Обзор"], ["users", "Пользователи"], ["tariffs", "Тарифы"], ["content", "Материалы"], ["broadcast", "Рассылка"], ["texts", "Тексты"], ["settings", "Настройки"]];
 
 function viewAdmin(tab) {
   if (!isAdmin()) return viewNotFound();
   tab = tab || S.admin.tab;
+  if (!ATABS.some(function(x){return x[0]===tab;})) tab="overview";
   S.admin.tab = tab;
-  var body = ({ overview: adminOverview, users: adminUsers, works: adminWorks, payments: adminPayments, tariffs: adminTariffs, content: adminContent,
+  var body = ({ overview: adminOverview, users: adminUsers, tariffs: adminTariffs, content: adminContent,
     broadcast: adminBroadcast, texts: adminTexts, settings: adminSettings }[tab] || adminOverview)();
-  return '<section class="view"><h1>Админка</h1><div class="atabs">' + ATABS.map(function (t) {
+  return '<section class="view control-center"><div class="panel-top"><h1>Управление</h1><button data-nav="" class="chip">В приложение</button></div><div class="atabs">'  + ATABS.map(function (t) {
     return '<button class="chip' + (t[0] === tab ? " on" : "") + '" data-go="admin/' + t[0] + '">' + t[1] + "</button>";
   }).join("") + "</div>" + body + "</section>";
 }
@@ -1184,8 +1270,7 @@ function dayLabel(key, full) {
   return full ? d + " " + m : String(d);
 }
 function chartRead(x) {
-  return '<b>' + dayLabel(x.date, true) + "</b><span>" + x.seen + " " + plural(x.seen, "участник", "участника", "участников") +
-    "</span><span>" + x.pay + " " + plural(x.pay, "нажал", "нажали", "нажали") + " оплатить</span>";
+  return '<b>' + dayLabel(x.date, true) + "</b><span>" + x.seen + " " + plural(x.seen,"участник","участника","участников") + "</span>";
 }
 
 function adminOverview() {
@@ -1195,32 +1280,21 @@ function adminOverview() {
     S.admin.overviewAt = Date.now();
     api("/api/admin/overview").then(function (r) { S.admin.overview = r; if (S.admin.tab === "overview" && document.getElementById("onlineNum")) render(); }).catch(function () {});
   }
-  var max = Math.max.apply(null, d.days.map(function (x) { return Math.max(x.seen, x.pay); }).concat([1]));
+  var max = Math.max.apply(null, d.days.map(function (x) { return x.seen; }).concat([1]));
   var sel = S.admin.chartDay == null ? d.days.length - 1 : S.admin.chartDay;
   startOnlinePoll();
-  return '<div class="stats">' +
+  return '<h2>Аудитория</h2><div class="stats audience">' +
     stat(d.users, "всего в боте") + stat(d.residents, "резидентов сейчас") +
-    stat(d.seen_today, "были в боте сегодня") + stat(d.pay_today, "нажали «Оплатить» сегодня") +
-    stat(d.pay_all, "нажимали «Оплатить» за всё время") +
+    stat(d.seen_today, "заходили сегодня") +
     '<div class="stat live"><b id="onlineNum">' + esc(d.online) + '</b><span><i class="dot"></i>онлайн сейчас</span></div>' +
     "</div>" +
-    '<div class="card chart" style="margin-top:10px"><div class="chart-head"><h3>14 дней</h3><div class="chart-read" id="chartRead">' +
+    '<div class="card chart people-chart" style="margin-top:10px"><div class="chart-head"><h3>Посещаемость</h3><div class="chart-read" id="chartRead">' +
       chartRead(d.days[sel]) + "</div></div>" +
     '<div class="bars2">' + d.days.map(function (x, k) {
       return '<button class="bar-day' + (k === sel ? " on" : "") + '" data-day="' + k + '" aria-label="' + dayLabel(x.date, true) + '">' +
-        '<span class="cols"><i style="height:' + (x.seen / max * 100) + '%"></i><i class="p" style="height:' + (x.pay / max * 100) + '%"></i></span>' +
+        '<span class="cols"><i style="height:' + (x.seen / max * 100) + '%"></i></span>' +
         "<em>" + dayLabel(x.date) + "</em></button>";
-    }).join("") + '</div><div class="legend"><span><i></i>участников за день</span><span><i class="p"></i>нажали «Оплатить»</span></div></div>' +
-    '<div class="card"><h3>Как настроено</h3>' +
-      '<div class="kv"><span>Оплата картой</span><b>' + (d.methods.indexOf("card") >= 0 || S.boot.card_link ? "включена" : "не подключена") + "</b></div>" +
-      '<div class="kv"><span>Оплата криптой</span><b>' + (d.methods.indexOf("crypto") >= 0 || d.methods.indexOf("xrocket") >= 0 ? "включена" : "не подключена") + "</b></div>" +
-      '<div class="kv"><span>Закрытая группа</span><b>' + (d.group ? "подключена" : "не указана") + "</b></div>" +
-      '<div class="kv"><span>Всего оплат</span><b>' + money(d.revenue_all) + "</b></div>" +
-    "</div>" +
-    "<h2>Админки разделов</h2><div class=\"set\">" +
-      '<button class="set-row" data-nav="@parser"><span class="ava">' + ic("parser") + '</span><span class="t"><b>Парсер и скрипты</b><span>Вкладка «Админ»: лимиты, ключи, лиды, скрипты</span></span>' + ic("chev") + "</button>" +
-      '<button class="set-row" data-nav="@eval"><span class="ava">' + ic("gallery") + '</span><span class="t"><b>Оценка работ</b><span>Заявки, оценки, переписка</span></span>' + ic("chev") + "</button>" +
-    "</div>";
+    }).join("") + '</div></div>';
 }
 
 var onlineTimer = 0;
@@ -1243,44 +1317,6 @@ function pickChartDay(k) {
   document.querySelectorAll(".bar-day").forEach(function (b) { b.classList.toggle("on", +b.getAttribute("data-day") === k); });
   var r = document.getElementById("chartRead");
   if (r) r.innerHTML = chartRead(d.days[k]);
-}
-
-function adminWorks() {
-  var d = loading("works", "/api/admin/works?score=" + (S.admin.wscore || 0) + "&q=" + encodeURIComponent(S.admin.wq || ""));
-  if (!d) return SKEL;
-  var by = d.stats.by_score || {};
-  var head = d.enabled ? '<p class="muted small" style="margin:0 0 10px">Нейронка оценивает каждую присланную работу. Модель: ' + esc(d.model) + ".</p>" :
-    '<div class="card"><h3>Нейронка не подключена</h3><p class="muted small" style="margin:0">Добавь в Railway → Variables переменную ANTHROPIC_API_KEY (ключ Claude) или OPENROUTER_API_KEY и сделай Redeploy. Пока работы видит только команда.</p></div>';
-  var chips = [[0, "Все · " + d.stats.total]].concat([5, 4, 3, 2, 1].map(function (n) { return [n, n + " · " + (by[n] || 0)]; }));
-  return head + '<div class="chips" style="margin-top:0">' + chips.map(function (c) {
-      return '<button class="chip' + ((S.admin.wscore || 0) === c[0] ? " on" : "") + '" data-wscore="' + c[0] + '">' + (c[0] ? "Оценка " : "") + c[1] + "</button>";
-    }).join("") + '</div><div style="height:12px"></div>' +
-    (d.works.length ? '<div class="rows">' + d.works.map(function (w) {
-      var who = w.username ? "@" + w.username : (w.name || w.user_id);
-      var sc = w.ai.status === "done" ? '<span class="aiscore s' + w.ai.score + '">' + w.ai.score + "/5</span>" :
-        '<span class="status">' + ({ pending: "смотрит…", error: "ошибка" }[w.ai.status] || "без AI") + "</span>";
-      return '<button class="row" data-work="' + w.id + '"><span class="ava">' + esc(String(w.name || w.username || "?").charAt(0)) + '</span><span class="row-text"><b>#' + w.id + " · " + esc(who) + "</b><span>" +
-        esc(w.url || "без ссылки") + " · " + fmtDate(w.created_at) + "</span></span>" + sc + "</button>";
-    }).join("") + "</div>" : empty("gallery", "Работ пока не присылали"));
-}
-function workSheet(id) {
-  var w = ((S.admin.works || {}).works || []).filter(function (x) { return x.id === id; })[0];
-  if (!w) return;
-  var who = w.username ? "@" + w.username : (w.name || String(w.user_id));
-  sheet('<h2>Работа #' + w.id + "</h2>" +
-    '<div class="kv"><span>Кто прислал</span><b>' + esc(who) + (w.name && w.username ? " · " + esc(w.name) : "") + "</b></div>" +
-    '<div class="kv"><span>Когда</span><b>' + fmtDate(w.created_at) + "</b></div>" +
-    '<div class="kv"><span>Ссылка</span><b class="notr">' + (w.url ? '<a href="' + esc(/^https?:/.test(w.url) ? w.url : "https://" + w.url) + '" data-ext>' + esc(w.url) + "</a>" : "нет") + "</b></div>" +
-    '<div class="kv"><span>Файлов</span><b>' + w.files + "</b></div>" +
-    '<div class="kv"><span>Оценка команды</span><b>' + (w.total != null ? w.total + "/10" : ({ "new": "в очереди", work: "смотрят", rejected: "отклонено" }[w.status] || w.status)) + "</b></div>" +
-    (w.comment ? '<p class="muted small notr" style="margin:10px 0">«' + esc(w.comment) + "»</p>" : "") +
-    (aiBlock(w.ai) || "") + (w.ai.status === "error" && w.ai_error ? '<p class="muted small notr">Причина: ' + esc(w.ai_error) + "</p>" : "") +
-    '<div class="cta-row" style="flex-wrap:wrap;gap:8px">' + '<button class="btn" data-recheck="' + w.id + '">Проверить ещё раз</button>' +
-      (w.username ? '<button class="btn" data-chat="' + esc(w.username) + '">Написать</button>' : "") +
-      '<button class="btn" data-nav="@eval">Открыть в оценках</button></div>');
-}
-function workSheetReload(id) {
-  api("/api/admin/works").then(function (d) { S.admin.works = d; if ($("#sheet").classList.contains("show")) workSheet(id); }).catch(function () {});
 }
 
 function userRow(u) {
@@ -1319,64 +1355,102 @@ function userSheet(id) {
     "</div>");
 }
 
-function adminPayments() {
-  var d = loading("payments", "/api/admin/payments?status=" + S.admin.pstatus, function (x) { return x.payments; });
-  var f = [["", "Все"], ["paid", "Оплачены"], ["pending", "Ждут"], ["expired", "Истекли"]];
-  var st = { paid: "оплачен", pending: "ждёт", expired: "истёк", cancelled: "отменён" };
-  var mt = { card: "карта", cardlink: "карта, через менеджера", tribute: "карта, Tribute", crypto: "крипта, CryptoBot", xrocket: "крипта, xRocket", stars: "звёзды", manual: "вручную" };
-  return '<div class="chips" style="margin-top:0">' + f.map(function (x) { return '<button class="chip' + (S.admin.pstatus === x[0] ? " on" : "") + '" data-pfilter="' + x[0] + '">' + x[1] + "</button>"; }).join("") + "</div><div style=\"height:12px\"></div>" +
-    (d === null ? SKEL : d.length ? '<div class="rows">' + d.map(function (p) {
-      var who = p.username ? "@" + p.username : (p.first_name || p.user_id);
-      return '<div class="row"><span class="ava">' + ic(p.method === "crypto" ? "crypto" : "card") + '</span><span class="row-text"><b>' + (p.method === "stars" ? p.amount + " ⭐" : money(p.amount)) + " · " + esc(who) + "</b><span>" + esc(p.tariff) + " · " + (mt[p.method] || p.method) + " · " + fmtDate(p.created_at) + "</span></span>" +
-        (p.status === "pending" ? '<button class="btn sm" data-confirm="' + p.id + '">Подтвердить</button>' : '<span class="status' + (p.status === "paid" ? " done" : "") + '">' + (st[p.status] || p.status) + "</span>") + "</div>";
-    }).join("") + "</div>" : empty("wallet", "Оплат пока нет."));
+function duration(t) {
+  return t.days ? t.days + " " + plural(t.days, "день", "дня", "дней") : "Навсегда";
 }
-
+function pricePreview(t) {
+  return '<span class="muted small">Как увидит покупатель</span><h2>'+esc(t.title || "Название тарифа")+'</h2>' +
+    '<p class="muted">'+esc(t.subtitle)+'</p><div class="price-number">'+money(t.price)+' <small> · '+duration(t)+'</small></div>' +
+    (t.badge ? '<span class="chip">'+esc(t.badge)+'</span>' : "") +
+    '<ul class="checks">'+t.features.map(function(f){ return check(esc(f)); }).join("")+'</ul>' +
+    '<p class="small">'+esc(t.note)+'</p><div class="plan-state">'+(t.active ? "Продажи открыты" : "Скоро · покупка недоступна")+'</div>';
+}
+function readPlan() {
+  var root = $("[data-tform]"), f = readForm(root);
+  f.title=f.title.trim();
+  f.features = f.features.split("\n").map(function(s){return s.trim();}).filter(Boolean);
+  if ($("#forever").checked) f.days=0;
+  if ($("#uncapped").checked) f.weekly_seats=0;
+  return Object.assign({}, S.admin.planDraft, f);
+}
+function planEditor(t) {
+  function checkRow(label, attr, checked) {
+    return '<label class="check"><span>'+label+'</span><input type="checkbox" '+attr+(checked?" checked":"")+'></label>';
+  }
+  return '<button class="chip" data-act="plan-back">← Все тарифы</button><div class="composer plan-edit"><div class="card" data-tform><h2>Условия тарифа</h2>' +
+    field("Название","title",t.title)+field("Описание","subtitle",t.subtitle)+field("Цена в рублях","price",t.price,"number")+
+    checkRow("Бессрочный доступ",'id="forever"',!t.days)+'<div id="day-fields"'+(!t.days?" hidden":"")+'>'+field("Срок в днях","days",t.days||30,"number")+'</div>'+
+    checkRow("Без ограничения мест",'id="uncapped"',!t.weekly_seats)+'<div id="seat-fields"'+(!t.weekly_seats?" hidden":"")+'>'+field("Мест в неделю","weekly_seats",t.weekly_seats||5,"number")+'</div>'+
+    checkRow("Открыть продажи",'data-f="active"',t.active)+checkRow("С наставником",'data-f="mentor"',t.mentor)+
+    '<label class="field"><span>Что входит · один пункт на строку</span><textarea rows="5" class="input" data-f="features">'+esc(t.features.join("\n"))+'</textarea></label>'+
+    '<details><summary>Метка и примечание</summary>'+field("Метка","badge",t.badge)+field("Примечание","note",t.note)+'</details>'+
+    '<details><summary>Валюты и Tribute</summary>'+field("Цена в долларах","price_usd",t.price_usd||0,"number")+
+    field("Цена в Telegram Stars","stars",t.stars||0,"number")+field("Ссылка Tribute","tribute_link",t.tribute_link)+field("ID в Tribute","tribute_id",t.tribute_id||0,"number")+
+    '</details></div><div class="card plan-aside"><div id="plan-preview">'+pricePreview(t)+'</div><button class="btn main" data-act="save-tariffs">Сохранить тариф</button>' +
+    '<button class="btn line" data-act="plan-back">Отменить</button>'+
+    (S.admin.tariffs.length>1 && S.admin.tariffs.some(function(p){return p.id===t.id;}) ? '<button class="btn line" data-act="tariff-del">Удалить тариф</button>' : '') + '</div></div>';
+}
 function adminTariffs() {
-  var d = loading("tariffs", "/api/admin/tariffs", function (x) { return x.tariffs; });
+  var d = loading("tariffs","/api/admin/tariffs",function(x){return x.tariffs;});
   if (!d) return SKEL;
-  var cmp = loading("compare", "/api/admin/compare", function (x) { return x.rows; });
-  return d.map(function (t, i) {
-    return '<div class="card" data-tform="' + i + '" data-tid="' + esc(t.id) + '"><div class="tf-head"><h3>Тариф ' + (i + 1) + " · " + esc(t.title) + "</h3>" +
-      (d.length > 1 ? '<button class="mini-btn" data-act="tariff-del" data-i="' + i + '">' + ic("trash") + "Удалить</button>" : "") + "</div>" +
-      field("Название", "title", t.title) + field("Подзаголовок", "subtitle", t.subtitle) +
-      '<div class="grid2">' + field("Цена, ₽", "price", t.price, "number") + field("Цена, $ (рядом с рублями)", "price_usd", t.price_usd || 0, "number") + "</div>" +
-      '<div class="grid2">' + field("Дней доступа (0 — навсегда)", "days", t.days, "number") + field("Мест в неделю (0 — без лимита)", "weekly_seats", t.weekly_seats || 0, "number") + "</div>" +
-      '<div class="grid2">' + field("Цена в звёздах", "stars", t.stars || 0, "number") + field("Метка (например «Хит»)", "badge", t.badge || "") + "</div>" +
-      '<div class="grid2">' + field("Ссылка на товар в Tribute", "tribute_link", t.tribute_link || "") + field("ID товара или подписки в Tribute", "tribute_id", t.tribute_id || 0, "number") + "</div>" +
-      '<label class="field"><span>Что входит — по строке на пункт</span><textarea class="input" data-f="features">' + esc((t.features || []).join("\n")) + "</textarea></label>" +
-      field("Примечание под тарифом", "note", t.note || "") +
-      '<label class="check"><span>С наставником (админам придёт сообщение о покупке)</span><input type="checkbox" data-f="mentor"' + (t.mentor ? " checked" : "") + "></label>" +
-      '<label class="check"><span>Продаётся (иначе «Скоро» с замком)</span><input type="checkbox" data-f="active"' + (t.active ? " checked" : "") + "></label>" +
-      "</div>";
-  }).join("") +
-    (d.length < 6 ? '<button class="btn line" data-act="tariff-add">' + ic("plus") + "Добавить тариф</button>" : "") +
-    '<button class="btn main" data-act="save-tariffs">Сохранить тарифы</button>' +
-    "<h2>Таблица «Что входит»</h2>" +
-    '<p class="muted small" style="margin-top:-6px">В ячейке: <b>+</b> — галочка, <b>-</b> — прочерк, <b>срок</b> — срок доступа тарифа, любой другой текст покажется как есть.</p>' +
-    (!cmp ? SKEL : '<div class="card cmp-edit">' + cmp.map(function (r, k) {
-      return '<div class="cmp-row" data-crow="' + k + '"><div class="cmp-row-top"><input class="input" data-c="label" value="' + esc(r.label) + '" placeholder="Что входит">' +
-        '<button class="mini-btn" data-act="crow-del" data-i="' + k + '" aria-label="Убрать строку">' + ic("trash") + "</button></div>" +
-        '<div class="cmp-cells">' + d.map(function (t) {
-          var v = r.cells && r.cells[t.id] != null && r.cells[t.id] !== "" ? r.cells[t.id] : r["default"];
-          return '<label><span>' + esc(t.title) + '</span><input class="input" data-cell="' + esc(t.id) + '" value="' + esc(v) + '"></label>';
-        }).join("") + "</div></div>";
-    }).join("") + '<button class="btn line" data-act="crow-add">' + ic("plus") + "Добавить строку</button>" +
-      '<button class="btn main" data-act="save-compare">Сохранить таблицу</button></div>');
+  if (S.admin.planDraft) return planEditor(S.admin.planDraft);
+  if (S.admin.comparing) return compareEditor(d);
+  return '<h2>Тарифы доступа</h2><div class="plan-list">'+d.map(function(t,i){
+    return '<button data-act="plan-edit" data-i="'+i+'"><span><small>'+ (t.active?'В продаже':'Скоро') + (t.weekly_seats?' · мест в неделю '+t.weekly_seats:'') +'</small><b>'+esc(t.title)+'</b></span>'+
+      '<span><b>'+money(t.price)+'</b><small>'+duration(t)+'</small></span>'+ic("chev")+'</button>';
+  }).join("")+'</div><div class="btns">'+(d.length<6?'<button class="btn main" data-act="tariff-add">'+ic("plus")+'Создать тариф</button>':'')+
+    '<button class="btn" data-act="compare-open">Таблица сравнения</button></div>';
 }
-function readTariffs() {
-  var forms = document.querySelectorAll("[data-tform]");
-  return S.admin.tariffs.map(function (t, k) {
-    var f = forms[k] ? readForm(forms[k]) : {};
-    return Object.assign({}, t, f, {
-      features: f.features != null ? String(f.features).split("\n").map(function (x) { return x.trim(); }).filter(Boolean) : (t.features || [])
-    });
-  });
+function compareEditor(d) {
+  var cmp = loading("compare","/api/admin/compare",function(x){return x.rows;});
+  if (!cmp) return SKEL;
+  return '<button class="chip" data-act="plan-back">← Все тарифы</button><h2>Сравнение тарифов</h2><div class="card cmp-edit">'+cmp.map(function(r,k){
+    return '<div class="cmp-row" data-crow="'+k+'"><div class="cmp-row-top"><input class="input" aria-label="Что входит" data-c="label" value="'+esc(r.label)+'" placeholder="Что входит">'+
+      '<button class="mini-btn" data-act="crow-del" data-i="'+k+'" aria-label="Убрать строку">'+ic("trash")+'</button></div><div class="cmp-cells">'+d.map(function(t){
+        var v = r.cells[t.id] || r["default"] || "-", choices=[["+","Входит"],["-","Не входит"],["срок","Срок доступа"],["custom","Свой текст"]];
+        var custom = !["+","-","срок"].includes(v);
+        return '<label><span>'+esc(t.title)+'</span><select class="input" data-cell="'+esc(t.id)+'">'+choices.map(function(c){
+          return '<option value="'+c[0]+'"'+((custom?"custom":v)===c[0]?' selected':'')+'>'+c[1]+'</option>';
+        }).join("")+'</select><input class="input" placeholder="Свой текст" maxlength="40" value="'+(custom?esc(v):'')+'"'+(custom?'':' hidden')+'></label>';
+      }).join("")+'</div></div>';
+  }).join("")+(cmp.length<12?'<button class="btn line" data-act="crow-add">Добавить строку</button>':'')+
+    '<button class="btn main" data-act="save-compare">Сохранить сравнение</button></div>';
 }
+function savePlan(button, remove) {
+  var t = readPlan(), d = S.admin.tariffs.slice(), index = d.findIndex(function(x){return x.id===t.id;});
+  if (remove) {
+    if (index<0 || d.length===1) return;
+    if (!button.dataset.sure) { button.dataset.sure="yes";button.textContent="Подтвердить удаление";return; }
+    d.splice(index,1);
+  } else {
+    if (!t.title || t.title.length>40 || t.subtitle.length>120) return toast("До 40 знаков в названии, до 120 в описании");
+    if (t.features.length>12 || t.features.some(function(f){return f.length>140;})) return toast("До 12 пунктов по 140 знаков");
+    if (t.price<0 || !Number.isInteger(t.price) || (t.active && !t.price && !t.stars && !t.tribute_link)) return toast("Проверь цену тарифа");
+    if (!$("#forever").checked && (!Number.isInteger(t.days) || t.days<1 || t.days>3650)) return toast("Укажи срок от 1 до 3650 дней");
+    if (!$("#uncapped").checked && (!Number.isInteger(t.weekly_seats)||t.weekly_seats<1||t.weekly_seats>100)) return toast("Укажи от 1 до 100 мест");
+    if (t.tribute_link && !/^https:\/\/\S+$/.test(t.tribute_link)) return toast("Для Tribute нужна ссылка с https://");
+    if (index<0) d.push(t); else d[index]=t;
+  }
+  button.disabled=true;
+  api("/api/admin/tariffs",{method:"PUT",body:d}).then(function(r){
+    S.admin.tariffs=r.tariffs; S.admin.planDraft=null;
+    toast(r.demo?"Демо · сохранено до перезагрузки":"Тарифы сохранены");refreshContent();render();
+  }).catch(function(e){button.disabled=false;toast(e.message);});
+}
+document.addEventListener("input",function(e){
+  if(e.target.closest("[data-tform]")){
+    $("#day-fields").hidden=$("#forever").checked;
+    $("#seat-fields").hidden=$("#uncapped").checked;
+    S.admin.planDraft=readPlan();
+    $("#plan-preview").innerHTML=pricePreview(S.admin.planDraft);
+  }
+  if(e.target.matches("[data-cell]")) e.target.nextElementSibling.hidden=e.target.value!=="custom";
+});
+
 function readCompare() {
   return Array.prototype.map.call(document.querySelectorAll("[data-crow]"), function (row) {
     var cells = {};
-    row.querySelectorAll("[data-cell]").forEach(function (i) { cells[i.getAttribute("data-cell")] = i.value.trim(); });
+    row.querySelectorAll("[data-cell]").forEach(function (i) { cells[i.getAttribute("data-cell")] = i.value === "custom" ? i.nextElementSibling.value.trim() : i.value; });
     return { label: row.querySelector('[data-c="label"]').value.trim(), cells: cells, "default": "-" };
   });
 }
@@ -1392,7 +1466,7 @@ function adminContent() {
     '<div class="cta-row"><button class="btn main" data-cedit="new">' + ic("plus") + (S.admin.kind === "review" ? "Добавить отзыв" : "Добавить") + "</button></div><div style=\"height:12px\"></div>" +
     (d === null || d === false ? SKEL : d.length ? '<div class="rows">' + d.map(function (c) {
       return '<button class="row" data-cedit="' + c.id + '"><span class="ava">' + ic(c.icon || "doc") + '</span><span class="row-text"><b>' + esc(c.title) + "</b><span>" +
-        (c.module ? esc(c.module) + " · " : "") + (c.free ? "бесплатно" : "закрыто") + (c.published ? "" : " · скрыто") + " · №" + c.position + '</span></span><span class="row-end">' + ic("pen") + "</span></button>";
+        (c.module ? esc(c.module) + " · " : "") + (c.guest ? "открыто гостям" : "для резидентов") + (c.published ? "" : " · скрыто") + " · №" + c.position + '</span></span><span class="row-end">' + ic("pen") + "</span></button>";
     }).join("") + "</div>" : empty("box", "Пока пусто."));
 }
 function renderMedia() {
@@ -1418,7 +1492,7 @@ function contentSheet(id) {
       '<input type="file" id="cfile" accept="image/jpeg,image/png,image/webp" hidden><button class="btn" type="button" data-act="cmedia-add" style="margin-top:8px">' + ic("gallery_add") + "Добавить картинку</button></div>") +
     '<div class="grid2">' + field("Порядок", "position", c.position, "number") + (review ? "" : field("Минут", "minutes", c.minutes || 0, "number")) + "</div>" +
     (review ? "" : field("Иконка (code, rocket, bot, wallet, chat, palette…)", "icon", c.icon)) +
-    (review || c.kind === "marathon" ? "" : '<label class="check"><span>Бесплатно для всех</span><input type="checkbox" data-f="free"' + (c.free ? " checked" : "") + "></label>") +
+    (!/^(lesson|marathon)$/.test(c.kind) ? '<p class="muted small">Полный текст доступен резидентам.</p>' : '<label class="check"><span>Доступ гостям, если это первый пункт программы</span><input type="checkbox" data-f="free"' + (c.free ? " checked" : "") + "></label>") +
     '<label class="check"><span>Опубликовано</span><input type="checkbox" data-f="published"' + (c.published ? " checked" : "") + "></label>" +
     '<button class="btn main" data-act="save-content">Сохранить</button>' +
     (id !== "new" && !review ? '<button class="btn" data-cnotify="' + c.id + '">Разослать уведомление</button>' : "") +
@@ -1428,15 +1502,149 @@ function contentSheet(id) {
   renderMedia();
 }
 
-function adminBroadcast() {
-  return '<div class="card"><p class="muted small" style="margin-top:0">Можно &lt;b&gt;жирный&lt;/b&gt;, &lt;i&gt;курсив&lt;/i&gt; и ссылки &lt;a href="https://…"&gt;текст&lt;/a&gt;.</p>' +
-    '<label class="field"><span>Текст</span><textarea class="input" id="bc-text" style="min-height:160px">' + esc(S.bcText || "") + "</textarea></label>" +
-    '<input type="file" id="bc-file" accept="image/*" hidden>' +
-    '<div class="btns"><button class="btn" data-act="bc-image">' + ic("gallery_add") + (S.bcImage ? "Картинка выбрана" : "Добавить картинку") + "</button>" + (S.bcImage ? '<button class="btn line" data-act="bc-noimage">Убрать</button>' : "") + "</div>" +
-    '<label class="field"><span>Кому</span><select class="input" id="bc-aud"><option value="all">Всем, кто запускал бота</option><option value="residents">Резидентам</option><option value="guests">Гостям (без доступа)</option><option value="notify">С включёнными уведомлениями</option></select></label>' +
-    '<label class="check"><span>Кнопка «Открыть C&amp;C» под сообщением</span><input type="checkbox" id="bc-btn" checked></label>' +
-    '<button class="btn main" data-act="bc-send">Отправить</button></div>';
+var postAudiences = {notify:"С включёнными уведомлениями", residents:"Резиденты", guests:"Гости", all:"Все, кто запускал бота"};
+var postRange, sendingPost = false;
+function postUrl(v) {
+  try {
+    var u = new URL(v);
+    return /^(https?:)$/.test(u.protocol) && u.hostname && !u.username && !u.password ? u.href : "";
+  } catch (_) { return ""; }
 }
+// Only produce a small Telegram-compatible subset. Never reinsert arbitrary editor HTML.
+function postMarkup(root) {
+  function collect(node) {
+    if (node.nodeType === 3) return esc(node.nodeValue.replace(/\u00a0/g," "));
+    if (node.nodeType !== 1) return "";
+    if (node.tagName === "BR") return "\n";
+    var result = "", block = false;
+    Array.from(node.childNodes).forEach(function (child) {
+      var paragraph = /^(DIV|P|LI)$/.test(child.nodeName);
+      if ((block || paragraph) && child.previousSibling) result += "\n";
+      var value = collect(child);
+      result += paragraph && value === "\n" ? "" : value;
+      block = paragraph;
+    });
+    if (node === root || !result) return result;
+    var tags = {B:"b",STRONG:"b",I:"i",EM:"i",S:"s",DEL:"s",STRIKE:"s",U:"u"};
+    var tag = tags[node.tagName], link = node.tagName === "A" && postUrl(node.getAttribute("href"));
+    if (link) return '<a href="' + esc(link) + '">' + result + "</a>";
+    if (tag) return "<"+tag+">"+result+"</"+tag+">";
+    if (/bold|[6-9]00/.test(node.style.fontWeight)) result = "<b>"+result+"</b>";
+    if (node.style.fontStyle === "italic") result = "<i>"+result+"</i>";
+    if (/underline/.test(node.style.textDecoration)) result = "<u>"+result+"</u>";
+    if (/line-through/.test(node.style.textDecoration)) result = "<s>"+result+"</s>";
+    return result;
+  }
+  return root.textContent.trim() ? collect(root).trim() : "";
+}
+function postCount() {
+  var element = document.createElement("div");
+  element.innerHTML = S.bcText || "";
+  return Array.from(element.textContent).length;
+}
+function postPreview() {
+  var separate = S.bcImage && postCount() > 1024;
+  return '<div class="post-bubble"><strong>C&amp;C Family</strong>' +
+    (S.bcImage ? '<img alt="Вложение" src="' + esc(S.bcImage) + '">' : "") +
+    (separate ? '</div><div class="post-bubble">' : "") +
+    '<div class="post-copy">' + (S.bcText || (!S.bcImage ? '<span class="muted">Здесь появится текст сообщения</span>' : '')) + '</div></div>' +
+    (S.bcButton !== false ? '<div class="post-link">Открыть C&amp;C ↗</div>' : "") +
+    (separate ? '<p class="small muted">Сначала фото, затем текст отдельным сообщением.</p>' : "");
+}
+function adminBroadcast() {
+  postRange = null;
+  var tools = [["bold","<b>B</b>","Жирный"],["italic","<i>I</i>","Курсив"],["underline","<u>U</u>","Подчёркнутый"],
+    ["strikeThrough","<s>S</s>","Зачёркнутый"],["link","Ссылка","Вставить ссылку"],["clear","T×","Убрать оформление"]];
+  return '<div class="composer"><div class="card edit-post"><h2>Сообщение</h2><div class="writing"><div class="writing-tools" role="group" aria-label="Оформление текста">' +
+    tools.map(function (t) {return '<button type="button" data-fmt="'+t[0]+'" title="'+t[2]+'" aria-label="'+t[2]+'">'+t[1]+'</button>';}).join("") +
+    '</div><div id="bc-link" hidden><input class="input" type="url" aria-label="Адрес ссылки" placeholder="https://"><button data-act="bc-apply">Вставить</button><button aria-label="Закрыть" data-act="bc-cancel">×</button></div>' +
+    '<div id="bc-text" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Текст рассылки" data-placeholder="Напиши сообщение…">' + (S.bcText || "") +
+    '</div><div class="writing-foot"><button data-act="bc-image">' + ic("gallery_add") + (S.bcImage ? "Заменить" : "Фото") +
+    '</button>' + (S.bcImage ? '<button data-act="bc-noimage">Убрать</button>' : '') + '<span id="bc-count">'+postCount()+' / 4096</span></div></div>' +
+    '<input type="file" id="bc-file" accept="image/jpeg,image/png,image/webp" hidden>' +
+    '<label class="check"><span>Кнопка «Открыть C&amp;C»</span><input type="checkbox" id="bc-btn"' + (S.bcButton !== false ? " checked" : "") + '></label>' +
+    '<label class="field"><span>Получатели рассылки</span><select id="bc-aud" class="input">' +
+    Object.keys(postAudiences).map(function (k) {return '<option value="'+k+'"'+(S.bcAud === k ? " selected" : "")+'>'+postAudiences[k]+'</option>';}).join("") +
+    '</select></label></div><div class="card see-post"><h2>Предпросмотр</h2><div class="post-screen" id="bc-preview">' + postPreview() +
+    '</div><button class="btn main" data-act="bc-test">Отправить себе</button><p class="muted small" role="status" id="bc-result">Тест придёт только тебе в Telegram.</p>' +
+    '<button class="btn" data-act="bc-send">Перейти к рассылке</button></div></div>';
+}
+function updatePost() {
+  var ed = $("#bc-text");
+  if (!ed) return;
+  S.bcText = postMarkup(ed);
+  S.bcButton = $("#bc-btn").checked;
+  S.bcAud = $("#bc-aud").value;
+  $("#bc-preview").innerHTML = postPreview();
+  $("#bc-count").textContent = postCount() + " / 4096";
+  $("#bc-result").textContent = postCount()>4096 ? "Сократи текст до 4096 символов." : "Тест придёт только тебе в Telegram.";
+}
+function saveCaret() {
+  var ed = $("#bc-text"), sel = window.getSelection();
+  if (!ed || !sel.rangeCount || !ed.contains(sel.getRangeAt(0).commonAncestorContainer)) return;
+  postRange = sel.getRangeAt(0).cloneRange();
+  document.querySelectorAll("[data-fmt]").forEach(function (button) {
+    if (/^(link|clear)$/.test(button.dataset.fmt) || !document.queryCommandState) return;
+    button.setAttribute("aria-pressed", String(document.queryCommandState(button.dataset.fmt)));
+  });
+}
+function editPost(cmd) {
+  var ed = $("#bc-text"), range = postRange, link = $("#bc-link"), field = link.querySelector("input");
+  if (cmd === "link") {
+    link.hidden = false; field.value = ""; field.focus(); return;
+  }
+  var url = postUrl(field.value.trim());
+  if (cmd === "apply" && !url) return toast("Введи ссылку с https:// или http://");
+  link.hidden = true;
+  ed.focus();
+  if (range && ed.contains(range.commonAncestorContainer)) {
+    window.getSelection().removeAllRanges(); window.getSelection().addRange(range);
+  }
+  if (cmd === "cancel") return;
+  if (cmd === "apply") {
+    if (window.getSelection().isCollapsed) document.execCommand("insertHTML",false,'<a href="'+esc(url)+'">'+esc(url)+'</a>');
+    else document.execCommand("createLink",false,url);
+  } else if (cmd === "clear") {
+    document.execCommand("unlink"); document.execCommand("removeFormat");
+  } else document.execCommand(cmd,false,null);
+  updatePost(); saveCaret();
+}
+document.addEventListener("selectionchange",saveCaret);
+document.addEventListener("mousedown",function(e){ if (e.target.closest("[data-fmt]")) { saveCaret(); e.preventDefault(); } });
+document.addEventListener("input",function(e){ if(e.target.id==="bc-text") updatePost(); });
+document.addEventListener("paste",function(e){
+  if (!e.target.closest("#bc-text")) return;
+  e.preventDefault(); document.execCommand("insertText",false,e.clipboardData.getData("text/plain"));
+});
+document.addEventListener("drop",function(e){ if(e.target.closest("#bc-text")) e.preventDefault(); });
+document.addEventListener("keydown",function(e){
+  if (e.target.closest("#bc-link") && e.key==="Enter") { e.preventDefault(); editPost("apply"); }
+});
+function sendPost(mode, button) {
+  if (sendingPost) return;
+  updatePost();
+  if (!S.bcText && !S.bcImage) return toast("Добавь текст или фото");
+  if (postCount()>4096) return toast("Сократи текст до 4096 символов");
+  if (mode==="confirm") {
+    sheet('<h2>Отправить рассылку?</h2><p>Получатели — <b>'+esc(postAudiences[S.bcAud])+'</b>. Отменить отправку нельзя.</p><div class="post-screen">'+postPreview()+
+      '</div><div class="btns"><button class="btn" data-dismiss>Назад</button><button class="btn main" data-act="bc-final">Разослать</button></div>');
+    return;
+  }
+  var test = mode==="test", draft = {text:S.bcText, image:S.bcImage||"", button:S.bcButton};
+  if (!test) draft.audience = S.bcAud;
+  sendingPost = true;
+  button.disabled = true;
+  api("/api/admin/broadcast"+(test?"/test":""), {method:"POST",body:draft})
+    .then(function(res){
+      if (!test) {
+        closeSheet();
+        if (S.bcText===draft.text && (S.bcImage||"")===draft.image) { S.bcText=""; S.bcImage=""; render(); }
+      } else if ($("#bc-result")) $("#bc-result").textContent=res.message;
+      toast(res.message);
+    }).catch(function(e){ toast(e.message); })
+    .finally(function(){sendingPost=false; button.disabled=false;});
+}
+
 
 function adminTexts() {
   var d = loading("texts", "/api/admin/texts", function (x) { return x.texts; });
@@ -1472,15 +1680,36 @@ function adminSettings() {
 
 // ---------- Лист снизу ----------
 
+function parserExample(bot) {
+  return '<h3>Студия «Пример» · Дублин</h3><p>' + (bot ?
+    'У студии есть сайт. Ссылка на Telegram-бота не найдена. Запись по телефону.' :
+    'В карточке есть телефон и Instagram. Сайт в источниках не найден.') +
+    '</p><b>Что предложить</b><p>' + (bot ?
+    'Бот для записи на услугу с выбором мастера и напоминанием о визите.' :
+    'Страница с ценами, примерами работ и записью на свободное время.') + '</p>';
+}
+
+function previewParser() {
+  sheet('<h2>Поиск клиентов</h2><p class="muted small">Пример на вымышленных данных</p><div class="art">'+scene("magnifier")+'</div>'+
+    '<div class="example-modes"><button aria-pressed="true" data-example="site">Без сайта</button>'+
+    '<button aria-pressed="false" data-example="bot">Без бота</button></div>'+
+    '<div id="example-lead" aria-live="polite">'+parserExample(false)+'</div>'+
+    '<p class="muted">Резидентам доступны поиск по городам, контакты, тексты для первого сообщения и сохранение клиентов.</p>'+
+    '<button class="btn main" data-nav="join">Вступить в C&amp;C Family</button>');
+}
+
 function sheet(html) {
   $("#sheet").innerHTML = '<div class="grip"></div>' + html;
   $("#sheet").classList.add("show");
+  watchMotion();
   $("#sheet-bg").classList.add("show");
   document.body.style.overflow = "hidden";
   if (window.ccTranslate) window.ccTranslate();
 }
 function closeSheet() {
   $("#sheet").classList.remove("show");
+  $("#sheet").querySelectorAll("video").forEach(function(v){if(!v.paused)v.pause();});
+  $("#sheet").querySelectorAll(".art").forEach(function(node){if(motionWatcher)motionWatcher.unobserve(node);});
   $("#sheet-bg").classList.remove("show");
   document.body.style.overflow = "";
 }
@@ -1494,6 +1723,7 @@ function render() {
   if (S.boot.gate) {
     $("#app").innerHTML = viewGate();
     $("#nav").innerHTML = "";
+    $("#rail").innerHTML = "";
     try { tg && tg.BackButton && tg.BackButton.hide(); } catch (e) {}
     afterRender();
     return;
@@ -1510,18 +1740,19 @@ function render() {
     case "chat": html = viewChat(); break;
     case "nav": html = viewNavigation(); break;
     case "free": html = viewFree(); break;
-    case "eval": html = viewEval(); break;
     case "community": html = viewCommunity(false); break;
     case "join": html = viewCommunity(true); break;
     case "profile": html = viewProfile(); break;
     case "admin": html = viewAdmin(r.arg); break;
     default: html = viewNotFound();
   }
-  $("#app").innerHTML = html;
+  $("#app").innerHTML = (!ROOTS[r.name] && !(tg && tg.BackButton) ?
+    '<button class="family-back" data-back>' + ic("back") + 'Назад</button>' : "") + html;
   renderNav();
   updateBack();
-  if (r.name === "") bindSlides();
+  visit(r.name + (r.name === "list" ? "/" + r.arg : ""));
   bindGalleries();
+  watchMotion();
   afterRender();
 }
 function afterRender() {
@@ -1555,7 +1786,7 @@ function showError(e) {
 function reloadBoot() {
   return api("/api/bootstrap").then(function (d) {
     S.boot = d; S.cache = {};
-    try { sessionStorage.setItem("cc_boot", JSON.stringify(d)); } catch (e) {}
+    try { sessionStorage.setItem("cc_boot_v17", JSON.stringify(d)); } catch (e) {}
     applyLang();
     render();
   });
@@ -1600,26 +1831,51 @@ function readForm(root) {
   return out;
 }
 
+document.addEventListener("keydown", function (ev) {
+  if (ev.key === "Escape" && $("#sheet").classList.contains("show")) closeSheet();
+});
 document.addEventListener("click", function (ev) {
   var t = ev.target;
   var el;
-  if ((el = t.closest("a[data-ext]"))) { ev.preventDefault(); openLink(el.href); return; }
-  if ((el = t.closest("[data-review]"))) { reviewSheet(+el.getAttribute("data-review")); return; }
-  if ((el = t.closest("[data-work]"))) { workSheet(+el.getAttribute("data-work")); return; }
-  if ((el = t.closest("[data-wscore]"))) { S.admin.wscore = +el.getAttribute("data-wscore"); S.admin.works = null; render(); return; }
-  if ((el = t.closest("[data-recheck]"))) {
-    var rid = +el.getAttribute("data-recheck");
-    el.disabled = true; el.textContent = "Нейронка смотрит…";
-    api("/api/admin/works/" + rid + "/recheck", { method: "POST" }).then(function () { toast("Оценка обновлена"); S.admin.works = null; render(); workSheetReload(rid); })
-      .catch(function (e) { el.disabled = false; el.textContent = "Проверить ещё раз"; toast(e.message); });
+  if (galleryClick(t)) return;
+  if ((el = t.closest("[data-fmt]"))) { editPost(el.dataset.fmt); return; }
+  if (t.closest("#bc-text a, .post-screen a")) { ev.preventDefault(); return; }
+  if (t.closest("[data-back]")) { goBack(); return; }
+  if (t.closest("[data-find]")) { finder(); return; }
+  if (t.closest("[data-dismiss]")) { closeSheet(); return; }
+  if ((el=t.closest("[data-story]"))) {
+    S.storyIndex=Number(el.dataset.story);
+    $("#story").innerHTML=productStory();
+    watchMotion();
+    $("#story [aria-pressed=true]").focus({preventScroll:true});
     return;
   }
+  if (t.closest("[data-inside]")) {
+    $("#inside").open = true;
+    $("#inside").scrollIntoView({block:"start"}); return;
+  }
+  if (t.closest("[data-compare]")) {
+    var table = $("#compare");
+    table.hidden = !table.hidden;
+    t.closest("[data-compare]").setAttribute("aria-expanded", String(!table.hidden)); return;
+  }
+  if ((el = t.closest("a[data-ext]"))) { ev.preventDefault(); openLink(el.href); return; }
   if ((el = t.closest("[data-day]"))) { haptic(); pickChartDay(+el.getAttribute("data-day")); return; }
   if ((el = t.closest("[data-copy]"))) { copyText(S.codeBlocks[+el.getAttribute("data-copy")] || ""); return; }
+  if ((el = t.closest("[data-example]"))) {
+    el.parentElement.querySelectorAll("button").forEach(function(btn){btn.setAttribute("aria-pressed",String(btn===el));});
+    $("#example-lead").innerHTML=parserExample(el.dataset.example==="bot");
+    return;
+  }
   if ((el = t.closest("[data-nav]"))) {
     var n = el.getAttribute("data-nav");
     haptic();
-    if (n.charAt(0) === "@") openModule(n.slice(1)); else go(n);
+    if (el.closest("#sheet")) closeSheet();
+    if ((n === "@parser" || n === "@clients") && !resident() && !me().parser_access) {
+      previewParser();
+      return;
+    }
+    if (n.charAt(0) === "@") { visit(n); openModule(n.slice(1)); } else go(n);
     return;
   }
   if ((el = t.closest("[data-cat]"))) {
@@ -1634,11 +1890,13 @@ document.addEventListener("click", function (ev) {
   if ((el = t.closest("[data-tariff]"))) {
     var tid = el.getAttribute("data-tariff");
     var tt = S.boot.tariffs.filter(function (x) { return x.id === tid; })[0];
-    if (tt && !tt.available) { toast(tt.active ? "Места на эту неделю закончились" : "Этот тариф скоро откроется"); return; }
+    if (!tt) return;
+    if (!tt.available) { toast(tt.active ? "Места на эту неделю закончились" : "Этот тариф скоро откроется"); return; }
     S.tariff = tid; haptic();
-    document.querySelectorAll(".tariff").forEach(function (n) { n.classList.toggle("sel", n.getAttribute("data-tariff") === tid); });
-    $("#paybox").innerHTML = payButtons();
+    document.querySelectorAll(".plan").forEach(function (n) { n.setAttribute("aria-pressed", String(n.getAttribute("data-tariff") === tid)); });
+    $("#paybox").innerHTML = checkout();
     if ($("#compare")) $("#compare").innerHTML = compareTable(S.boot.tariffs);
+    if (window.ccTranslate) window.ccTranslate();
     return;
   }
   if ((el = t.closest("[data-pay]"))) { pay(el.getAttribute("data-pay")); return; }
@@ -1665,14 +1923,6 @@ document.addEventListener("click", function (ev) {
   }
   if ((el = t.closest("[data-chat]"))) { chatWith(el.getAttribute("data-chat")); return; }
   if ((el = t.closest("[data-ufilter]"))) { S.admin.filter = el.getAttribute("data-ufilter"); S.admin.users = null; render(); return; }
-  if ((el = t.closest("[data-pfilter]"))) { S.admin.pstatus = el.getAttribute("data-pfilter"); S.admin.payments = null; render(); return; }
-  if ((el = t.closest("[data-confirm]"))) {
-    el.disabled = true;
-    api("/api/admin/payments/" + el.getAttribute("data-confirm") + "/confirm", { method: "POST" })
-      .then(function () { toast("Оплата подтверждена, доступ выдан"); S.admin.payments = null; render(); })
-      .catch(function (e) { el.disabled = false; toast(e.message); });
-    return;
-  }
   if ((el = t.closest("[data-ckind]"))) { S.admin.kind = el.getAttribute("data-ckind"); render(); return; }
   if ((el = t.closest("[data-cedit]"))) { contentSheet(el.getAttribute("data-cedit")); return; }
   if ((el = t.closest("[data-cnotify]"))) {
@@ -1704,7 +1954,6 @@ document.addEventListener("keydown", function (ev) {
   if (ev.key === "Enter" && ev.target.id === "user-q") { S.admin.q = ev.target.value.trim(); S.admin.users = null; render(); }
 });
 document.addEventListener("change", function (ev) {
-  if (ev.target.id === "files") { saveEvalFields(); addFiles(ev.target.files); ev.target.value = ""; }
   if (ev.target.id === "cfile") {
     var file = ev.target.files[0];
     ev.target.value = "";
@@ -1716,11 +1965,12 @@ document.addEventListener("change", function (ev) {
     }).catch(function (e) { toast(e.message); });
     return;
   }
+  if (ev.target.id === "bc-aud" || ev.target.id === "bc-btn") updatePost();
   if (ev.target.id === "bc-file") {
     var f = ev.target.files[0];
     if (!f) return;
     if (f.size > 9 * 1024 * 1024) { toast("Картинка больше 9 МБ"); return; }
-    S.bcText = ($("#bc-text") || {}).value || "";
+    if (!/^image\/(png|webp|jpeg)$/.test(f.type)) return toast("Выбери JPG, PNG или WebP");
     var r = new FileReader();
     r.onload = function () { S.bcImage = r.result; render(); };
     r.readAsDataURL(f);
@@ -1769,7 +2019,7 @@ function action(act, el) {
     case "chat-locked": haptic(); toast("Заявка откроется после оплаты доступа"); break;
     case "pay-support": chatWith(links().support, "Привет! Хочу оплатить C&C Family"); break;
     case "check-access": checkAccess(); break;
-    case "to-tariffs": var el2 = $("#tariffs"); if (el2) el2.scrollIntoView({ behavior: "smooth" }); break;
+    case "to-tariffs": var el2 = $("#tariffs"); if (el2) el2.scrollIntoView({ behavior: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto":"smooth" }); break;
     case "theme": setTheme(theme() === "dark" ? "light" : "dark", true); render(); break;
     case "lang":
       var curL = S.boot.me.lang || "";
@@ -1790,28 +2040,15 @@ function action(act, el) {
       S.boot.me.notify = v; render();
       api("/api/prefs", { method: "POST", body: { notify: v } }).then(function () { toast(v ? "Бот напишет о новых уроках" : "Уведомления выключены"); }).catch(function (e) { toast(e.message); });
       break;
-    case "pick": saveEvalFields(); $("#files").click(); break;
-    case "unfile":
-      saveEvalFields();
-      var i = +el.getAttribute("data-i");
-      URL.revokeObjectURL(S.files[i].url); S.files.splice(i, 1); render();
-      break;
-    case "send-eval": sendEval(); break;
-    case "save-tariffs":
-      api("/api/admin/tariffs", { method: "PUT", body: readTariffs() }).then(function (d) { S.admin.tariffs = d.tariffs; S.admin.compare = null; toast("Тарифы сохранены"); refreshContent(); render(); })
-        .catch(function (e) { toast(e.message); });
-      break;
+    case "plan-edit": S.admin.planDraft=Object.assign({},S.admin.tariffs[+el.dataset.i]);render();break;
+    case "plan-back": S.admin.planDraft=null; S.admin.comparing=false; S.admin.compare=null; render();break;
+    case "compare-open": S.admin.comparing=true;render();break;
+    case "save-tariffs": savePlan(el,false);break;
+    case "tariff-del": savePlan(el,true);break;
     case "tariff-add":
-      S.admin.tariffs = readTariffs().concat([{ id: "t" + Date.now().toString(36).slice(-6), title: "Новый тариф", subtitle: "", price: 0, price_usd: 0, days: 0,
-        stars: 0, active: false, mentor: false, weekly_seats: 0, badge: "", features: [], note: "", tribute_link: "", tribute_id: 0 }]);
-      render(); toast("Тариф добавлен — заполни и нажми «Сохранить тарифы»");
-      break;
-    case "tariff-del":
-      var all = readTariffs();
-      if (el.getAttribute("data-sure") !== "1") { el.setAttribute("data-sure", "1"); el.innerHTML = "Точно? Нажми ещё раз"; return; }
-      all.splice(+el.getAttribute("data-i"), 1);
-      S.admin.tariffs = all; render(); toast("Убрал. Нажми «Сохранить тарифы», чтобы применить");
-      break;
+      S.admin.planDraft={id:"t"+Date.now().toString(36),title:"",subtitle:"",price:0,price_usd:0,days:30,
+        stars:0,active:false,mentor:false,weekly_seats:0,badge:"",features:[],note:"",tribute_link:"",tribute_id:0};
+      render();break;
     case "crow-add":
       S.admin.compare = readCompare().concat([{ label: "", cells: {}, "default": "+" }]); render();
       break;
@@ -1820,7 +2057,7 @@ function action(act, el) {
       break;
     case "save-compare":
       api("/api/admin/compare", { method: "PUT", body: readCompare().filter(function (r) { return r.label; }) }).then(function (d) {
-        S.admin.compare = d.rows; toast("Таблица сохранена"); refreshContent(); render();
+        S.admin.compare = d.rows; S.admin.comparing=false; toast(d.demo?"Демо · сохранено до перезагрузки":"Таблица сохранена"); refreshContent(); render();
       }).catch(function (e) { toast(e.message); });
       break;
     case "save-content":
@@ -1830,9 +2067,9 @@ function action(act, el) {
       data.module = data.module || "";
       data.icon = data.icon || "";
       data.minutes = data.minutes || 0;
-      if (data.kind === "review" || data.kind === "marathon") data.free = true;
+      if (data.kind === "review") data.free = true;
       data.media = (S.cmedia || []).slice(0, 6);
-      if (data.free === undefined) data.free = false;
+      if (data.free === undefined) data.free = !!((S.admin["content_" + S.admin.kind] || []).find(function(i){return String(i.id)===String(root.getAttribute("data-cform"));}) || {}).free;
       var id = root.getAttribute("data-cform");
       api("/api/admin/content" + (id ? "/" + id : ""), { method: id ? "PUT" : "POST", body: data }).then(function () {
         toast("Сохранено"); closeSheet(); S.admin["content_" + S.admin.kind] = null; refreshContent(); render();
@@ -1842,16 +2079,13 @@ function action(act, el) {
       if ((S.cmedia || []).length >= 6) { toast("Не больше 6 картинок"); return; }
       $("#cfile").click(); break;
     case "cmedia-del": S.cmedia.splice(+el.getAttribute("data-i"), 1); renderMedia(); break;
-    case "bc-image": S.bcText = $("#bc-text").value; $("#bc-file").click(); break;
-    case "bc-noimage": S.bcText = $("#bc-text").value; S.bcImage = ""; render(); break;
-    case "bc-send":
-      var text = $("#bc-text").value.trim();
-      if (!text && !S.bcImage) { toast("Добавь текст или картинку"); return; }
-      el.disabled = true;
-      api("/api/admin/broadcast", { method: "POST", body: { text: text, image: S.bcImage || "", audience: $("#bc-aud").value, button: $("#bc-btn").checked } })
-        .then(function (r) { S.bcText = ""; S.bcImage = ""; toast(r.message); render(); })
-        .catch(function (e) { el.disabled = false; toast(e.message); });
-      break;
+    case "bc-image": $("#bc-file").click(); break;
+    case "bc-noimage": S.bcImage = ""; render(); break;
+    case "bc-apply": editPost("apply"); break;
+    case "bc-cancel": editPost("cancel"); break;
+    case "bc-test": sendPost("test",el); break;
+    case "bc-send": sendPost("confirm",el); break;
+    case "bc-final": sendPost("final",el); break;
     case "xrocket-check":
       el.disabled = true;
       api("/api/admin/xrocket/check", { method: "POST" }).then(function (r) {
@@ -1874,10 +2108,9 @@ function action(act, el) {
   var drag = null, lastDrag = 0;
   document.addEventListener("pointerdown", function (e) {
     if (e.pointerType !== "mouse" || e.button !== 0) return;
-    var box = e.target.closest(".slides, .chips, .reviews, .atabs, .gal-track");
+    var box = e.target.closest(".chips, .reviews, .atabs, .gal-track");
     if (!box || box.scrollWidth <= box.clientWidth + 2) return;
     drag = { box: box, x: e.clientX, left: box.scrollLeft, moved: false };
-    S.userSlid = true;
   });
   document.addEventListener("pointermove", function (e) {
     if (!drag) return;
@@ -1910,7 +2143,7 @@ function action(act, el) {
   document.addEventListener("click", function (e) {
     if (Date.now() - lastDrag < 250) { e.stopPropagation(); e.preventDefault(); }
   }, true);
-  document.addEventListener("dragstart", function (e) { if (e.target.closest(".slides, .chips, .gal-track")) e.preventDefault(); });
+  document.addEventListener("dragstart", function (e) { if (e.target.closest(".chips, .gal-track")) e.preventDefault(); });
 })();
 
 // ---------- Запуск ----------
@@ -1923,7 +2156,7 @@ function startParam() {
 }
 
 function boot() {
-  document.body.insertAdjacentHTML("afterbegin", BADGE_DEFS);
+
   if (tg) {
     try {
       tg.ready(); tg.expand();
@@ -1941,13 +2174,17 @@ function boot() {
 
   // Возврат из парсера/скриптов — показываем сразу, данные обновляем в фоне.
   var cached = null;
-  try { cached = JSON.parse(sessionStorage.getItem("cc_boot") || "null"); } catch (e) {}
+  try {
+    var snapshot = JSON.parse(sessionStorage.getItem("cc_boot_v17") || "null");
+    if (snapshot && tg && tg.initDataUnsafe && tg.initDataUnsafe.user &&
+        snapshot.me.id === tg.initDataUnsafe.user.id) cached = snapshot;
+  } catch (e) {}
   var param = startParam(), handled = false;
   try { handled = sessionStorage.getItem("cc_param") === param; sessionStorage.setItem("cc_param", param); } catch (e) {}
   if (param && !handled && !location.hash) {
     if (param === "join") location.hash = "join";
     else if (/^item-\d+$/.test(param)) location.hash = "item/" + param.slice(5);
-    else if (/^(eval|marathon|course|profile|categories|nav|skills|plugins|chat|free)$/.test(param)) location.hash = param;
+    else if (/^(marathon|course|profile|categories|nav|skills|plugins|chat|free)$/.test(param)) location.hash = param;
   }
   try {
     var ret = sessionStorage.getItem("cc_return");
@@ -1964,7 +2201,7 @@ function boot() {
   if (cached) { S.boot = cached; applyLang(); render(); hide(); }
   api("/api/bootstrap").then(function (d) {
     S.boot = d;
-    try { sessionStorage.setItem("cc_boot", JSON.stringify(d)); } catch (e) {}
+    try { sessionStorage.setItem("cc_boot_v17", JSON.stringify(d)); } catch (e) {}
     if (d.me.theme && !saved) setTheme(d.me.theme, false);
     applyLang();
     render();
@@ -1976,6 +2213,7 @@ function boot() {
       banned ? e.message : e.status === 401 ? "Открой приложение через бота в Telegram. Если окно было открыто долго — закрой и открой снова." : e.message,
       banned ? '<button class="btn" data-act="support">Написать в поддержку</button>' : '<button class="btn main" onclick="location.reload()">Обновить</button>') + "</section>";
     $("#nav").innerHTML = "";
+    $("#rail").innerHTML = "";
   });
 }
 

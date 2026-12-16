@@ -15,7 +15,7 @@ from aiogram.types import (
     MenuButtonWebApp, Message, PreCheckoutQuery, WebAppInfo,
 )
 
-from . import access, config, db, payments
+from . import access, config, db, maintenance, payments
 from .tg import bot
 
 log = logging.getLogger("cc.bot")
@@ -28,8 +28,18 @@ def support_button():
     return access.url_button("Поддержка", config.SUPPORT_USERNAME)
 
 
+async def maintenance_reply(message: Message) -> bool:
+    u = message.from_user
+    if not config.PREVIEW_USER or (u and maintenance.matches(u.id, u.username)):
+        return False
+    await message.answer(maintenance.MESSAGE, reply_markup=access.keyboard([access.app_button("C&C Family")]))
+    return True
+
+
 @main_router.message(CommandStart(), private)
 async def start(message: Message, command: CommandObject | None = None) -> None:
+    if await maintenance_reply(message):
+        return
     tg_user = message.from_user
     source = (command.args or "") if command else ""
     user = await db.upsert_user(tg_user.id, tg_user.username, tg_user.first_name, tg_user.last_name,
@@ -39,7 +49,7 @@ async def start(message: Message, command: CommandObject | None = None) -> None:
                              reply_markup=access.keyboard([support_button()]))
         return
     await db.log_event(tg_user.id, "start", source)
-    if not await access.channel_ok(user):
+    if not config.PREVIEW_USER and not await access.channel_ok(user):
         await access.send_gate(tg_user.id)
         return
     await send_welcome(tg_user.id)
@@ -55,6 +65,9 @@ async def send_welcome(uid: int) -> None:
 
 @main_router.callback_query(F.data == "gate:check")
 async def gate_check(query: CallbackQuery) -> None:
+    if config.PREVIEW_USER and not maintenance.matches(query.from_user.id, query.from_user.username):
+        await query.answer(maintenance.MESSAGE, show_alert=True)
+        return
     user = await db.get_user(query.from_user.id) or await db.upsert_user(
         query.from_user.id, query.from_user.username, query.from_user.first_name, query.from_user.last_name)
     if await access.channel_ok(user, force=True):
@@ -68,6 +81,9 @@ async def gate_check(query: CallbackQuery) -> None:
 
 @main_router.pre_checkout_query(F.invoice_payload.startswith("cc:"))
 async def pre_checkout(query: PreCheckoutQuery) -> None:
+    if config.PREVIEW_USER and not maintenance.matches(query.from_user.id, query.from_user.username):
+        await query.answer(ok=False, error_message=maintenance.MESSAGE)
+        return
     payment = await payments.payment_from_payload(query.invoice_payload)
     ok = bool(
         payment and payment["status"] == "pending" and payment["user_id"] == query.from_user.id
@@ -149,6 +165,9 @@ async def join_request(request: ChatJoinRequest) -> None:
     ctype = getattr(request.chat, "type", "supergroup")
     ctype = getattr(ctype, "value", ctype)
     u = request.from_user
+    if config.PREVIEW_USER and not maintenance.matches(u.id, u.username):
+        # Оставляем заявку на рассмотрении, не рассылаем приглашения во время обновления.
+        return
     user = await db.upsert_user(u.id, u.username, u.first_name, u.last_name)
     chat_id = request.user_chat_id or u.id
     gate = await access.channel_id()
@@ -178,7 +197,7 @@ async def join_request(request: ChatJoinRequest) -> None:
         await db.update_user(u.id, chat_requested=chat)
     await access.send(chat_id, f"Привет) {where.capitalize()} — для резидентов C&amp;C Family.\n\n"
                                "Оформи доступ в приложении, и я сразу одобрю твою заявку. "
-                               "Бесплатные уроки, FreeBot-марафон и навигация доступны и без оплаты.",
+                               "Первый урок и первое задание марафона доступны бесплатно.",
                       access.keyboard([access.app_button("Тарифы", "#join")], [support_button()]))
 
 
@@ -224,10 +243,12 @@ async def bot_status(update: ChatMemberUpdated) -> None:
 
 @fallback_router.message(private)
 async def fallback(message: Message) -> None:
+    if await maintenance_reply(message):
+        return
     tg_user = message.from_user
     if tg_user:
         user = await db.upsert_user(tg_user.id, tg_user.username, tg_user.first_name, tg_user.last_name, started=True)
-        if not await access.channel_ok(user):
+        if not config.PREVIEW_USER and not await access.channel_ok(user):
             await access.send_gate(tg_user.id)
             return
     markup = access.keyboard([access.app_button("Открыть C&C")], [support_button()])
@@ -291,11 +312,11 @@ async def setup_bot() -> None:
 
 
 def build_dispatcher() -> Dispatcher:
-    from modules.evaluation.bot import dp as evaluation_router
-
     dp = Dispatcher()
     dp.include_router(main_router)
-    dp.include_router(evaluation_router)  # переписка по заявкам на оценку
+    if config.EVALUATION_ENABLED:
+        from modules.evaluation.bot import dp as evaluation_router
+        dp.include_router(evaluation_router)
     dp.include_router(fallback_router)    # всё остальное — «бот только открывает приложение»
     return dp
 

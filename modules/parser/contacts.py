@@ -118,12 +118,14 @@ def whatsapp(raw: object, country: str = "") -> str:
         host, path, query = _host_path(value)
         if host in {"wa.me"}:
             value = path.strip("/").split("/", 1)[0]
-        elif host.endswith("whatsapp.com"):
+        elif host in {"api.whatsapp.com", "whatsapp.com", "web.whatsapp.com"}:
             value = parse_qs(query).get("phone", [""])[0]
         else:
             return ""
         if value and not value.startswith("+"):
             value = "+" + re.sub(r"\D", "", value)
+    if value.isdigit() and phone_digits("+" + value, country) == value:
+        return value
     return phone_digits(value, country)
 
 
@@ -131,6 +133,8 @@ def viber(raw: object, country: str = "") -> str:
     value = _clean(raw)
     if value.lower().startswith("viber://"):
         value = parse_qs(urlsplit(value).query).get("number", [""])[0] or value
+    if value.isdigit() and phone_digits("+" + value, country) == value:
+        return value
     return phone_digits(value, country)
 
 
@@ -256,7 +260,24 @@ def phones(raw: object, country: str = "", limit: int = 5) -> list[tuple[str, st
     return found
 
 
-SOCIAL_KEYS = ("tg", "wa", "vb", "vk", "vkg", "ig", "fb")
+def extra_profile(key: str, raw: str) -> str:
+    value = str(raw or "").strip()
+    if not value:
+        return ""
+    if "/" in value:
+        host, path, _ = _host_path(value)
+        if key == "tt" and host in ("tiktok.com", "m.tiktok.com") and path.startswith("/@"):
+            value = path.strip("/")
+        elif key == "li" and host == "linkedin.com" and path.startswith("/company/"):
+            value = path[9:].strip("/")
+        else:
+            return ""
+    value = value.removeprefix("@")
+    pattern = r"[A-Za-z0-9._]{2,24}" if key == "tt" else r"[A-Za-z0-9_-]{2,100}"
+    return value if re.fullmatch(pattern, value) and not value.endswith(".") else ""
+
+
+SOCIAL_KEYS = ("tt", "li", "tg", "wa", "vb", "vk", "vkg", "ig", "fb", "email")
 
 
 def clean_contacts(raw: dict | None, country: str = "") -> dict:
@@ -277,6 +298,10 @@ def clean_contacts(raw: dict | None, country: str = "") -> dict:
         if value:
             result["vkg" if value.startswith(("club", "public", "event")) else "vk"] = value
             break
+    for key in ("li", "tt"):
+        value = extra_profile(key, source.get(key, ""))
+        if value:
+            result[key] = value
     ig = instagram(source.get("ig", ""))
     if ig:
         result["ig"] = ig
@@ -295,3 +320,22 @@ def clean_contacts(raw: dict | None, country: str = "") -> dict:
 
 def has_reachable_contact(phone_value: str, contacts: dict) -> bool:
     return bool(phone_value) or any(contacts.get(key) for key in SOCIAL_KEYS)
+
+# Ссылку на профиль иногда записывают в поле сайта. Не считаем её доменом компании.
+def profile(raw: str, country: str) -> tuple[str, str]:
+    host = _host_path(raw)[0]
+    if host in ("tiktok.com","m.tiktok.com"):
+        return "tt", extra_profile("tt", raw)
+    if host == "linkedin.com":
+        return "li", extra_profile("li", raw)
+    if host in {"instagram.com", "m.instagram.com", "instagr.am"}:
+        return "ig", instagram(raw)
+    if host in {"facebook.com", "m.facebook.com", "fb.com", "business.facebook.com"}:
+        return "fb", facebook(raw)
+    if host in {"vk.com", "vk.ru", "m.vk.com", "m.vk.ru"}:
+        return "vk", vk(raw)
+    if host in {"t.me", "telegram.me", "telegram.dog"}:
+        return "tg", telegram(raw)
+    if host in {"wa.me", "api.whatsapp.com", "whatsapp.com", "web.whatsapp.com"}:
+        return "wa", whatsapp(raw, country)
+    return "", ""

@@ -7,8 +7,7 @@ from datetime import date
 import aiosqlite
 
 from .config import ADMIN_IDS, ADMIN_USERNAMES, DB_PATH, DEFAULT_LIMIT, is_admin_user
-from . import contacts as cn
-from .lead_identity import LeadIdentityIndex, claim_tokens
+from .lead_identity import claim_tokens
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
@@ -199,6 +198,7 @@ async def init() -> None:
             "app_opened_at": "INTEGER",
         })
         await _add_columns(db, "leads", {
+            "archived": "INTEGER NOT NULL DEFAULT 0",
             "need": "TEXT NOT NULL DEFAULT ''",
             "explain": "TEXT NOT NULL DEFAULT ''",
             "info": "TEXT NOT NULL DEFAULT '{}'",
@@ -241,8 +241,7 @@ async def init() -> None:
         await db.commit()
     finally:
         await db.close()
-    await _repair_contacts()
-    await _dedupe_existing_leads()
+    # Исторические контакты и статусы сохраняем. Дубли отсекаются до выдачи новых лидов.
     await _claim_existing_leads()
     await recover_interrupted_jobs()
     db = await conn()
@@ -308,75 +307,6 @@ def _identity_row(row) -> dict:
     return lead
 
 
-def _merge_duplicate_leads(keeper: dict, duplicate: dict) -> dict:
-    contacts = dict(keeper.get("contacts") or {})
-    for key, value in (duplicate.get("contacts") or {}).items():
-        if value and not contacts.get(key):
-            contacts[key] = value
-
-    reasons = list(dict.fromkeys(
-        list(keeper.get("reasons") or []) + list(duplicate.get("reasons") or [])
-    ))
-    site_rank = {"none": 0, "weak": 1, "ok": 2}
-    site = max(
-        (keeper.get("site") or "none", duplicate.get("site") or "none"),
-        key=lambda value: site_rank.get(value, 0),
-    )
-    status_rank = {"new": 0, "rejected": 1, "written": 2, "replied": 3, "client": 4}
-    status = max(
-        (keeper.get("status") or "new", duplicate.get("status") or "new"),
-        key=lambda value: status_rank.get(value, 0),
-    )
-    keeper.update(
-        {
-            "name": keeper.get("name") or duplicate.get("name") or "",
-            "country": keeper.get("country") or duplicate.get("country") or "",
-            "city": (
-                duplicate.get("city")
-                if not keeper.get("city") or str(keeper.get("city")).casefold() == "не указан"
-                else keeper.get("city")
-            ) or "",
-            "phone": keeper.get("phone") or duplicate.get("phone") or "",
-            "site": site,
-            "site_url": keeper.get("site_url") or duplicate.get("site_url") or "",
-            "reasons": reasons,
-            "contacts": contacts,
-            "hot": max(int(keeper.get("hot") or 0), int(duplicate.get("hot") or 0)),
-            "status": status,
-            "created_at": min(
-                int(keeper.get("created_at") or 0),
-                int(duplicate.get("created_at") or 0),
-            ),
-        }
-    )
-    return keeper
-
-
-async def _repair_contacts() -> None:
-    """Убирает из сохранённых лидов битые ссылки (например vk.com/https)."""
-    db = await conn()
-    try:
-        await db.execute("BEGIN IMMEDIATE")
-        rows = await (await db.execute("SELECT id, country, contacts FROM leads")).fetchall()
-        for row in rows:
-            try:
-                current = json.loads(row["contacts"] or "{}")
-            except (TypeError, ValueError):
-                current = {}
-            cleaned = cn.clean_contacts(current, row["country"])
-            if cleaned != current:
-                await db.execute(
-                    "UPDATE leads SET contacts=? WHERE id=?",
-                    (json.dumps(cleaned, ensure_ascii=False), row["id"]),
-                )
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise
-    finally:
-        await db.close()
-
-
 def _period(kind: str) -> str:
     return date.today().strftime("%Y-%m") if kind == "month" else date.today().isoformat()
 
@@ -420,50 +350,6 @@ async def api_calls_this_month(provider: str, period: str = "month") -> int:
             )
         ).fetchone()
         return int(row["cnt"]) if row else 0
-    finally:
-        await db.close()
-
-
-async def _dedupe_existing_leads() -> None:
-    """Collapse legacy duplicate leads while preserving their useful data."""
-    db = await conn()
-    try:
-        await db.execute("BEGIN IMMEDIATE")
-        rows = await (await db.execute("SELECT * FROM leads ORDER BY user_id, id")).fetchall()
-        indexes: dict[int, LeadIdentityIndex] = {}
-        for row in rows:
-            lead = _identity_row(row)
-            user_id = int(lead["user_id"])
-            index = indexes.setdefault(user_id, LeadIdentityIndex())
-            keeper = index.find_duplicate(lead)
-            if keeper is None:
-                index.add(lead)
-                continue
-
-            keeper_id = int(keeper["id"])
-            duplicate_id = int(lead["id"])
-            merged = _merge_duplicate_leads(keeper, lead)
-            await db.execute(
-                """
-                UPDATE leads SET name=?, country=?, city=?, phone=?, site=?, site_url=?,
-                    reasons=?, contacts=?, hot=?, status=?, created_at=?
-                WHERE id=? AND user_id=?
-                """,
-                (
-                    merged["name"], merged["country"], merged["city"], merged["phone"],
-                    merged["site"], merged["site_url"],
-                    json.dumps(merged["reasons"], ensure_ascii=False),
-                    json.dumps(merged["contacts"], ensure_ascii=False),
-                    merged["hot"], merged["status"], merged["created_at"],
-                    keeper_id, user_id,
-                ),
-            )
-            await db.execute("DELETE FROM leads WHERE id=? AND user_id=?", (duplicate_id, user_id))
-            index.add(keeper)
-        await db.commit()
-    except Exception:
-        await db.rollback()
-        raise
     finally:
         await db.close()
 
@@ -700,14 +586,14 @@ async def list_leads(uid: int, status: str = "all", limit: int = 300) -> list[di
     try:
         if status in ("all", ""):
             query = (
-                "SELECT * FROM leads WHERE user_id=? "
-                "ORDER BY hot DESC, id DESC LIMIT ?"
+                "SELECT * FROM leads WHERE user_id=? AND archived=0 "
+                "ORDER BY id DESC LIMIT ?"
             )
             params = (uid, limit)
         else:
             query = (
-                "SELECT * FROM leads WHERE user_id=? AND status=? "
-                "ORDER BY hot DESC, id DESC LIMIT ?"
+                "SELECT * FROM leads WHERE user_id=? AND archived=0 AND status=? "
+                "ORDER BY id DESC LIMIT ?"
             )
             params = (uid, status, limit)
         cur = await db.execute(query, params)
@@ -739,7 +625,7 @@ async def set_status(uid: int, lead_id: int, status: str) -> bool:
     db = await conn()
     try:
         cur = await db.execute(
-            "UPDATE leads SET status=? WHERE id=? AND user_id=?",
+            "UPDATE leads SET status=? WHERE id=? AND user_id=? AND archived=0",
             (status, lead_id, uid),
         )
         await db.commit()
@@ -753,9 +639,27 @@ async def delete_lead(uid: int, lead_id: int) -> bool:
     поэтому неподходящий или нерабочий бизнес больше не попадёт в выдачу ни ему, ни другим."""
     db = await conn()
     try:
-        cur = await db.execute("DELETE FROM leads WHERE id=? AND user_id=?", (lead_id, uid))
+        cur = await db.execute("UPDATE leads SET archived=1 WHERE id=? AND user_id=? AND archived=0", (lead_id, uid))
         await db.commit()
         return cur.rowcount > 0
+    finally:
+        await db.close()
+
+
+async def archive_leads(uid: int, restore: bool, expected: int) -> int:
+    """Обратимое действие только для владельца. Закрепления и статусы сохраняются."""
+    db = await conn()
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        changed = await db.execute(
+            "UPDATE leads SET archived=? WHERE user_id=? AND archived=?",
+            (int(not restore), uid, int(restore)),
+        )
+        if changed.rowcount != expected:
+            await db.rollback()
+            return 0
+        await db.commit()
+        return changed.rowcount
     finally:
         await db.close()
 
@@ -769,12 +673,15 @@ async def stats(uid: int) -> dict:
               SUM(status!='new') AS contacted,
               SUM(status IN ('replied', 'client')) AS replied,
               SUM(status='client') AS clients
-            FROM leads WHERE user_id=?
+            FROM leads WHERE user_id=? AND archived=0
             """,
             (uid,),
         )
         row = await cur.fetchone()
         return {
+            "archived": (await (await db.execute(
+                "SELECT COUNT(*) FROM leads WHERE user_id=? AND archived=1", (uid,)
+            )).fetchone())[0],
             "found": row["total"] or 0,
             "contacted": row["contacted"] or 0,
             "replied": row["replied"] or 0,
@@ -1180,7 +1087,7 @@ async def user_lead(uid: int, lead_id: int) -> dict | None:
     db = await conn()
     try:
         row = await (
-            await db.execute("SELECT * FROM leads WHERE id=? AND user_id=?", (lead_id, uid))
+            await db.execute("SELECT * FROM leads WHERE id=? AND user_id=? AND archived=0", (lead_id, uid))
         ).fetchone()
         return lead_row(row) if row else None
     finally:

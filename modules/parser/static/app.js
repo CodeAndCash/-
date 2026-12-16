@@ -36,7 +36,7 @@ var FILTERS = [
 ];
 var KINDS = [["first", "Первое"], ["short", "Короткое"], ["detailed", "Подробное"], ["call", "Звонок"], ["followup", "Повторное"]];
 var TABS = [
-  ["search", "Поиск", "search"], ["leads", "Лиды", "list"],
+  ["search", "Поиск", "search"], ["leads", "Клиенты", "list"],
   ["scripts", "Скрипты", "doc"], ["stats", "Статистика", "chart"],
   ["faq", "Вопросы", "help"], ["admin", "Админ", "shield"]
 ];
@@ -46,8 +46,8 @@ var JOIN_URL = "/#join"; // тарифы C&C Family в общем мини-ап�
 var NOT_FOUND = "не найдено";
 var leads = [];
 var S = {
-  tab: "search", country: "RU", city: "", niche: 0, custom: "",
-  flt: "all", count: 15, used: 0, limit: 35, filter: "all",
+  tab: location.hash === "#leads" ? "leads" : "search", country: "RU", city: "", niche: 0, custom: "",
+  flt: "none", count: 5, used: 0, limit: 35, filter: "all",
   admin: false, name: "", username: "", stats: {}, access: null, niches: DEFAULT_NICHES,
   users: [], editId: null, editVal: 35, loading: false, defLimit: 35, defVal: 35, defScope: "standard", defOpen: false,
   progress: null, requestSeq: 0, shown: 0, open: {},
@@ -133,7 +133,7 @@ function restoreStrips(saved, root) {
 /* Кнопка выбора из списка (страна, город, ниша): стрелка по центру и поворачивается при открытии. */
 function pickBtn(key, value, label) {
   return '<button type="button" class="pick' + (S.picker === key ? " open" : "") + '" data-act="pick" data-v="' + key + '"' +
-    (label ? ' aria-label="' + esc(label) + '"' : "") + "><span>" + esc(value) + '</span><i class="chv">' + SVG_DOWN + "</i></button>";
+    (label ? ' aria-label="' + esc(label + ", " + value) + '"' : "") + "><span>" + esc(value) + '</span><i class="chv">' + SVG_DOWN + "</i></button>";
 }
 
 function currentCountry() {
@@ -148,7 +148,10 @@ function pickerOptions(key) {
     var cities = currentCountry().cities || [];
     return {
       title: "Город — " + currentCountry().title,
-      items: [["", "Все крупные города", ""]].concat(cities.map(function (name) { return [name, name, ""]; })),
+      items: (cities.length ? [["", "Все крупные города", ""]] : []).concat(cities.map(function (name) {
+        var aliases = {Dublin:"Дублин", Cork:"Корк", Galway:"Голуэй", Limerick:"Лимерик", Waterford:"Уотерфорд", Drogheda:"Дроэда"};
+        return [name, name, aliases[name] || ""];
+      })),
       value: S.city
     };
   }
@@ -174,9 +177,10 @@ function openPicker(key) {
   var data = pickerOptions(key);
   S.picker = key;
   document.querySelectorAll(".pick").forEach(function (node) { node.classList.toggle("open", node.dataset.v === key); });
-  var searchable = data.items.length > 12;
+  var searchable = key === "city" || data.items.length > 12;
   openSheet('<div class="top"><h2>' + esc(data.title) + '</h2><button class="icon-btn" data-act="close" aria-label="Закрыть">' + ic("x") + "</button></div>" +
     (searchable ? '<input id="psearch" class="psearch" placeholder="Поиск" autocomplete="off" aria-label="Поиск по списку">' : "") +
+    (key === "city" ? '<button hidden class="btn manual-city" data-act="manual-city">Использовать введённый город</button>' : "") +
     '<div class="plist" id="plist">' + data.items.map(function (item) {
       var on = String(item[0]) === String(data.value);
       return '<button type="button" class="' + (on ? "on" : "") + '" data-act="pickset" data-k="' + key + '" data-v="' + esc(item[0]) +
@@ -216,7 +220,7 @@ var leadsToView = function (lead) {
     country: lead.country || "",
     city: lead.city || "",
     phone: lead.phone || "",
-    site: lead.site || "none",
+    site: lead.site || "unchecked",
     url: lead.url || "",
     c: lead.c || {},
     reasons: Array.isArray(lead.reasons) ? lead.reasons : [],
@@ -303,10 +307,18 @@ function loadMe() {
     S.limit = Number(me.limit) || 0;
     S.used = Number(me.used) || 0;
     S.access = me.access || null;
+    S.sources = me.sources || ["OpenStreetMap"];
     if (me.access && me.access.join) JOIN_URL = me.access.join;
     if (me.access && me.access.contact) SUPPORT_TELEGRAM = me.access.contact;
     if (Array.isArray(me.niches) && me.niches.length) S.niches = me.niches;
-    if (Array.isArray(me.countries) && me.countries.length) COUNTRIES = me.countries;
+    if (Array.isArray(me.countries) && me.countries.length) {
+      var regions;
+      try { regions = new Intl.DisplayNames(["ru"], {type:"region"}); } catch (_) {}
+      COUNTRIES = me.countries.map(function (country) {
+        if (regions && country.title === country.code) country.title = regions.of(country.code) || country.code;
+        return country;
+      }).sort(function (a,b) { return a.title.localeCompare(b.title, "ru"); });
+    }
     if (S.tab === "admin" && !S.admin) S.tab = "search";
     return me;
   });
@@ -342,6 +354,7 @@ function findScript(id) {
 
 function refreshAll() {
   return loadMe().then(function () {
+    if (isTrial()) return;
     return Promise.all([loadLeads(), loadStats()]);
   }).then(function () {
     if (S.tab === "admin" && S.admin) return loadAdmin();
@@ -383,64 +396,98 @@ function plural(n, one, few, many) {
   return many;
 }
 
+function queryNote() {
+  return [S.city || currentCountry().title, {none:"без сайта",bot:"без бота",weak:"слабый сайт"}[S.flt],
+    S.onlyPhone && "телефон", S.onlySocial && "соцсеть"].filter(Boolean).join(" · ");
+}
+
+function searchCover() {
+  var country = currentCountry();
+  return '<div class="city-cover"><video muted playsinline loop preload="none" aria-hidden="true" poster="/media/city.jpg" data-src="/media/city.mp4"></video>' +
+    '<div><span>' + ic("pin") + 'Поиск клиентов</span><strong>' + esc(S.city || country.title) + '</strong><small>' +
+    esc([S.city && country.title, nicheTitle(S.niche)].filter(Boolean).join(" · ")) + '</small></div></div>';
+}
+var coverWatcher, motionPref = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+function watchCity() {
+  if (coverWatcher) coverWatcher.disconnect();
+  var clip = $(".city-cover video");
+  if (!clip) return;
+  if (document.hidden || (motionPref && motionPref.matches) || (navigator.connection && navigator.connection.saveData) || !window.IntersectionObserver) {
+    if (!clip.paused) clip.pause();
+    return;
+  }
+  coverWatcher = new IntersectionObserver(function (entries) {
+    if (!entries[0].isIntersecting || document.hidden || !clip.isConnected) {
+      if (!clip.paused) clip.pause();
+    } else {
+      clip.muted = true;
+      if (!clip.src) clip.src = clip.dataset.src;
+      var playback = clip.play();
+      if (playback) playback.catch(function () {});
+    }
+  });
+  coverWatcher.observe(clip);
+}
+document.addEventListener("visibilitychange", watchCity);
+if (motionPref && motionPref.addEventListener) motionPref.addEventListener("change", watchCity);
+
 function vSearch() {
   var rest = remaining();
   var options = countOptions(rest);
   if (options.indexOf(S.count) < 0) S.count = options.indexOf(15) >= 0 ? 15 : (options[0] || 0);
-  var hello = S.name ? "Привет, " + esc(S.name) : "Привет";
   var country = currentCountry();
-  return '<section class="screen"><div class="hello">' + hello +
-    '<small>Найди бизнесы, которым может быть нужен сайт или ТГ-бот</small></div>' +
-    accessCard() +
-    '<button class="fire" data-act="demand">' + ic("fire") +
-    '<span>Какие ниши сейчас требуют сайт/бот?<small>Оценка спроса по нишам</small></span>' +
-    ic("chev", "chev") + "</button>" +
-    "<h3>Страна</h3>" + pickBtn("country", country.title, "Страна") +
-    "<h3>Город или регион</h3>" + pickBtn("city", S.city || "Все крупные города", "Город") +
-    "<h3>Ниша</h3>" + pickBtn("niche", nicheTitle(S.niche) || "Выберите нишу", "Ниша") +
+  return '<section class="screen prospect-search">' + searchCover() +
+    (S.noResults ? '<p class="empty-advice" role="status">Новых компаний не нашлось. ' +
+      (S.onlySocial ? 'Снимите флажок «С открытой соцсетью». Некоторые профили требуют входа.' :
+       S.onlyPhone ? 'Снимите флажок «С телефоном», чтобы увидеть компании с другими контактами.' :
+       'Попробуйте соседний город или другую нишу.') + '</p>' : '') +
+    '<div class="geo-fields"><div><h3>Страна</h3>' + pickBtn("country",country.title,"Страна") +
+    '</div><div><h3>Город</h3>' + pickBtn("city",S.city || (country.cities.length ? "Все крупные города" : "Введите город"),"Город") +
+    '</div><div class="niche-control"><h3>Ниша</h3>' + pickBtn("niche", nicheTitle(S.niche) || "Выберите нишу", "Ниша") + '</div></div>' +
     (S.niche === CUSTOM_NICHE
       ? '<input id="cn" value="' + esc(S.custom) +
         '" placeholder="Слово из названия, например шиномонтаж" maxlength="80">'
       : "") +
-    '<h3>Сколько</h3><div class="seg">' +
+    searchModes() +
+    '<div class="contact-flags"><label><input type="checkbox" id="need-phone"' + (S.onlyPhone ? " checked" : "") + '>С телефоном</label>' +
+    '<label><input type="checkbox" id="need-social"' + (S.onlySocial ? " checked" : "") + '>С открытой соцсетью</label></div>' +
+    '<p class="count-tip" id="social-tip"' + (S.onlySocial ? "" : " hidden") + '>Оставим только те профили, которые открылись при проверке. Сверьте название и адрес перед отправкой.</p>' +
+    '<div class="batch"><h3>Сколько компаний</h3><div class="seg">' +
     (options.length
       ? options.map(function (value) {
         return '<button class="' + (S.count === value ? "on" : "") +
           '" data-act="count" data-v="' + value + '">' + value + "</button>";
       }).join("")
       : '<button disabled>' + (isTrial() ? "Пробный доступ закончился" : "Лимит исчерпан") + "</button>") +
-    '</div><p class="count-tip">Совет: ищите по 5 бизнесов в разных городах — так больше шансов найти клиента.</p>' +
-    '<button class="cta" data-act="go" ' +
-    (rest > 0 && S.count && !S.loading ? "" : "disabled") +
-    '>Найти ' + (S.count || "") + " " + plural(S.count || 0, "бизнес", "бизнеса", "бизнесов") + "</button></section>";
+    '</div></div><div class="query-note" aria-live="polite">' + esc(queryNote()) + '</div>' +
+    '<button class="cta" data-act="go" ' + (rest > 0 && S.count && !S.loading ? "" : "disabled") +
+    '>' + ic("search") + (S.count ? 'Найти до ' + S.count + (S.count === 1 ? ' компании' : ' компаний') : 'Лимит исчерпан') + '</button>' +
+    '<details class="criteria"><summary>Где ищем и как проверяем</summary><p class="count-tip">' +
+    esc((S.sources||[]).join(" · ")) + '</p><p class="count-tip">Для более точного поиска выберите один город. Источники указаны в карточке. Если ссылки нет, уточните у владельца, есть ли сайт или бот.</p></details>' +
+    accessCard() + '<button class="fire" data-act="demand">' + ic("fire") + '<span>Как выбрать нишу<small>Оценка спроса по стране</small></span>' + ic("chev","chev") + '</button></section>';
 }
 
 var TIPS = [
   "Собираю организации из открытых карт…",
-  "Отбрасываю закрытые и переехавшие бизнесы.",
-  "Проверяю, что номер телефона настоящий и по нему можно позвонить.",
-  "Убираю бизнесы, которые уже выданы другим участникам.",
-  "Каждый найденный бизнес закрепится только за вами.",
-  "Совет: в первом сообщении коротко представьтесь и сразу назовите пользу для бизнеса.",
-  "Совет: перед звонком откройте бизнес на карте и посмотрите отзывы — будет о чём поговорить.",
-  "Готовые тексты для первого сообщения — во вкладке «Скрипты».",
-  "Кнопка «Скрипт» в карточке напишет текст под конкретный бизнес.",
-  "Отмечайте статусы лидов — так видно, сколько из них стали клиентами.",
-  "Совет: если не ответили, напишите повторно через 2–3 дня — это нормально.",
-  "В небольших городах конкуренция за клиентов обычно ниже."
+  "Сравниваем названия, адреса и контакты, чтобы убрать повторы.",
+  "Проверяем формат номеров и доступность публичных страниц.",
+  "Если профиль требует входа, проверьте его вручную.",
+  "Перед звонком посмотрите последние отзывы и часы работы.",
+  "В каждой карточке есть идея для проекта и черновик первого сообщения.",
+  "Статусы помогут вспомнить, кому вы уже написали."
 ];
 var DISCLAIMER = "Бот может ошибаться: данные на картах обновляются не сразу, поэтому название, адрес или номер иногда бывают устаревшими. " +
   "Если номер не отвечает — откройте бизнес на карте и проверьте актуальные контакты.";
 
 function loadingView() {
   var progress = S.progress || { found: 0, checked: 0, total: 1 };
-  return '<section class="screen center"><div class="beat"><i class="bird"></i></div>' +
+  return '<section class="screen center search-running">' + searchCover() +
     "<h2>Ищу и проверяю бизнесы</h2>" +
     '<div class="glow"><i id="pb" style="width:' + Math.max(3, S.shown) + '%"></i></div>' +
     '<p class="counts"><span>Найдено <b id="pfound">' + S.dispFound + "</b> из " + progress.total +
-    '</span><span>Проверено <b id="pchecked">' + S.dispChecked + "</b></span></p>" +
+    '</span><span>Рассмотрено <b id="pchecked">' + S.dispChecked + "</b></span></p>" +
     '<p class="tipline" id="ptip">' + esc(TIPS[S.tipIndex % TIPS.length]) + "</p>" +
-    '<p class="muted small loadnote">Каждый клиент проверяется вживую, поэтому поиск занимает 1–5 минут.' +
+    '<p class="muted small loadnote">Обычно поиск занимает до 5 минут.' +
     '<button class="qbtn" data-act="qinfo" aria-label="Важно знать" aria-expanded="' + (S.qOpen ? "true" : "false") + '">?</button></p>' +
     '<p class="qpop" id="qpop"' + (S.qOpen ? "" : " hidden") + ">" + esc(DISCLAIMER) + "</p></section>";
 }
@@ -479,21 +526,7 @@ function startLoadingLoop() {
     acc += dt;
     while (acc >= stepMs && S.dispFound < target) { S.dispFound += 1; acc -= stepMs; }
     if (S.dispFound >= target) acc = 0;
-    // «Проверено»: растёт неравномерно и доходит до своего итога (50–150) ровно к концу поиска.
-    var elapsed = (now - S.startedAt) / 1000;
-    var checkGoal;
-    if (finishing) {
-      var share = S.finalFound ? S.dispFound / S.finalFound : 1;
-      checkGoal = Math.round(S.checkFrom + (S.checkTarget - S.checkFrom) * Math.min(1, share));
-      if (S.dispFound >= target) checkGoal = S.checkTarget;
-    } else {
-      checkGoal = Math.floor(S.checkTarget * 0.88 * (1 - Math.exp(-elapsed / S.checkTau)));
-    }
-    S.checkGoal = Math.max(S.checkGoal || 0, checkGoal);
-    if (S.dispChecked < S.checkGoal && Math.random() < (finishing ? 0.9 : S.checkPace)) {
-      S.dispChecked += Math.max(1, Math.ceil((S.checkGoal - S.dispChecked) / (finishing ? 3 : 8)));
-    }
-    if (Math.random() < 0.02) S.checkPace = 0.15 + Math.random() * 0.6;
+    S.dispChecked = Number(progress.checked) || 0;
     if (finishing) {
       var part = S.finalFound ? S.dispFound / S.finalFound : 1;
       S.shown = Math.max(S.shown, S.finishFrom + (100 - S.finishFrom) * part);
@@ -514,7 +547,7 @@ function startLoadingLoop() {
       }
     }
     paintLoading();
-    if (finishing && !finished && S.dispFound >= S.finalFound && S.dispChecked >= S.checkTarget) {
+    if (finishing && !finished && S.dispFound >= S.finalFound) {
       finished = true;
       S.shown = 100;
       paintLoading();
@@ -526,8 +559,8 @@ function startLoadingLoop() {
 
 function doneText(found, total) {
   if (found >= total) return "Поиск завершён. Новых лидов: " + found + ".";
-  if (!found) return "Новых бизнесов с телефоном здесь не нашлось. Попробуйте другой город или нишу.";
-  return "Нашлось " + found + " из " + total + ": больше новых бизнесов с телефоном здесь нет. Попробуйте другой город или нишу.";
+  if (!found) return "Новых совпадений нет. Измените город или выберите другой фильтр.";
+  return "Нашлось " + found + " из " + total + ": по этому фильтру найдено меньше компаний. Попробуйте другой город или нишу.";
 }
 
 function go() {
@@ -542,6 +575,7 @@ function go() {
     return;
   }
 
+  if (!S.city && !currentCountry().cities.length) { openPicker("city"); return; }
   var requestNumber = ++S.requestSeq;
   var payload = {
     country: S.country,
@@ -549,8 +583,11 @@ function go() {
     niche: S.niche,
     custom: S.custom.trim(),
     flt: S.flt,
+    require_phone: !!S.onlyPhone,
+    require_social: !!S.onlySocial,
     count: count
   };
+  S.noResults = false;
   S.loading = true;
   S.shown = 3;
   S.dispFound = 0;
@@ -560,11 +597,6 @@ function go() {
   S.qOpen = false;
   S.tipIndex = 0;
   S.startedAt = performance.now();
-  S.checkTarget = 50 + Math.floor(Math.random() * 101);
-  S.checkTau = 6 + Math.random() * 10;
-  S.checkPace = 0.3 + Math.random() * 0.5;
-  S.checkGoal = 0;
-  S.checkFrom = 0;
   S.progress = { found: 0, checked: 0, total: count };
   render();
   startLoadingLoop();
@@ -595,14 +627,18 @@ function go() {
             var ready = Promise.all([loadMe(), loadLeads(), loadStats()]);
             S.onFinish = function () {
               ready.then(function () {
-                S.filter = "all";
+                S.clientQuery = "";
+                S.visibleLeads = clientPage;
+                S.searchId = found ? result.job_id : "";
+                S.filter = found ? "latest" : "all";
+                S.noResults = !found;
                 stop(doneText(found, Number(job.total) || count), found ? "leads" : "search");
                 if (S.trialOffer) showTrialOffer(S.trialOffer);
               }).catch(function (error) { stop(error.message); });
             };
             if (S.dispFound > found) S.dispFound = found;
             S.finishFrom = S.shown;
-            S.checkFrom = S.dispChecked;
+
             S.finalFound = found;
             return;
           }
@@ -682,6 +718,103 @@ function telLink(phone, cls) {
   return '<a class="' + (cls || "tel") + '" href="tel:' + esc(dialable) + '">' + ic("phone") + esc(phone) + "</a>";
 }
 
+function channels(lead) {
+  var c = lead.c || {}, states = lead.info.link_states || {};
+  var items = [];
+  function add(key, title, url) {
+    var status = states[key] === "open" ? "Страница открылась" : "Проверьте контакт";
+    items.push('<a class="channel" ' + (key === "email" ? "" : "data-ext ") +
+      'href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"><b>' + title +
+      ' ↗</b><small>' + status + '</small></a>');
+  }
+  var tgName = (c.tg || "").replace(/^@/, "");
+  if (/^[A-Za-z][\w]{3,31}$/.test(tgName) && !/bot$/i.test(tgName)) add("tg", "Telegram", "https://t.me/" + tgName);
+  if (/^[\d]{7,15}$/.test(c.wa || "")) add("wa", "WhatsApp", "https://wa.me/" + c.wa);
+  if (/^[\w.]{1,30}$/.test(c.ig || "")) add("ig", "Instagram", "https://www.instagram.com/" + c.ig + "/");
+  if (/^https:\/\/(?:www\.)?facebook\.com\/[^\s\\]+$/i.test(c.fb || "")) add("fb", "Facebook", c.fb);
+  if (/^[A-Za-z0-9._]{2,24}$/.test(c.tt||"")) add("tt","TikTok","https://www.tiktok.com/@"+c.tt);
+  if (/^[A-Za-z0-9_-]{2,100}$/.test(c.li||"")) add("li","LinkedIn","https://www.linkedin.com/company/"+c.li+"/");
+  var vk = c.vkg || c.vk;
+  if (/^[\w.-]+$/.test(vk || "")) add(c.vkg ? "vkg" : "vk", "ВКонтакте", "https://vk.com/" + vk);
+  if (/^[\w.+-]+@[\w.-]+\.[a-z]{2,24}$/i.test(c.email || "")) add("email", "Эл. почта", "mailto:" + c.email);
+  if (/^\d{7,15}$/.test(c.vb || "")) add("email", "Viber", "viber://chat?number=%2B" + c.vb);
+  return items.length ? '<div class="channels">' + items.join("") + "</div>" : "";
+}
+
+function pitch(lead) {
+  var bot = lead.need === "bot", niche = lead.niche || lead.info.niche || "";
+  var booking = Boolean(lead.info.booking);
+  var ideas = [
+    [/кафе|кофе|ресторан|пекар|бар\b|пицц|суши/i, "меню, часы работы и бронь столика", "путь от меню до брони", "menu and table reservations"],
+    [/салон|стриж|барбер|красот|ногт|маникюр|массаж|клиник|стомат|врач/i, "услуги, цены и запись на приём", "выбор услуги и времени", "services and appointment requests"],
+    [/авто|шиномонтаж|ремонт|строит|мебель/i, "примеры работ и запрос расчёта цены", "заявку с фото и описанием задачи", "past projects and quote requests"],
+    [/отел|гостин|хостел|апартамент/i, "фото номеров и запрос свободных дат", "выбор номера и дат", "rooms and availability requests"],
+    [/цвет|магазин|одежд|торт/i, "каталог товаров и предзаказ", "выбор товара и способа получения", "the product range and preorders"],
+    [/фитнес|йог|курсы|школ|спорт/i, "расписание и запись на пробное занятие", "выбор занятия и даты", "class schedules and trial bookings"]
+  ];
+  var chosen = ideas.find(function (item) { return item[0].test(niche); }) ||
+    [null, "услуги и форму заявки", "путь от выбора услуги до заявки", "services and customer enquiries"];
+  if (booking) chosen = [null, "ответы на частые вопросы и переход к текущей записи", "ответы и переход в уже работающую форму", "FAQs and the existing booking page"];
+  var type = bot ? "Telegram-бот" : /^(weak|broken)$/.test(lead.site) ? "Обновление сайта" : "Сайт";
+  var product = bot ? "Telegram-бота" : type === "Сайт" ? "страницы" : "обновлённой страницы";
+  var ru = "Здравствуйте! У меня есть идея для «" + lead.name + "». Хочу показать, как можно объединить " + chosen[1] +
+    " в одном месте. Можно прислать короткий пример " + product + "?";
+  var en = "Hi! I have an idea for " + lead.name + ". Could I send you a quick mock-up of a " +
+    (bot ? "Telegram bot" : "mobile page") + " for " + chosen[3] + "?";
+  var foreign = !/^(RU|UA|BY|KZ|KG|UZ|MD|AM|AZ|GE)$/.test(lead.country);
+  return {title: type + " · " + chosen[1], ru: ru, message: foreign ? en : ru, foreign: foreign,
+    first: bot ? "Уточните, пользуются ли клиенты Telegram и есть ли у бизнеса бот под другим именем." :
+      "Проверьте сайт по названию и адресу в поиске, затем посмотрите ссылки в профилях компании.",
+    example: "Сделайте один мобильный экран. Покажите " + chosen[2] + ".",
+    prompt: "Создай мобильный прототип " + product + " для компании «" + lead.name + "» (" + niche + ", " + lead.city +
+      "). Покажи " + chosen[2] + ". Предусмотри " + chosen[1] + ". Не выдумывай цены, отзывы и контакты. Используй пометки для неизвестных данных. Не отправляй заявки и не публикуй прототип."};
+}
+
+function leadGuide(lead) {
+  var a = pitch(lead), info = lead.info;
+  var site = {none:"Сайт не найден в источниках", ok:"Сайт найден", weak:"Есть замечания к сайту", broken:"Сайт не открылся"}[lead.site] || "Сайт не проверялся";
+  var bot = info.tg_bot ? "Есть ссылка на бота" : info.mode ? "Бот не найден в источниках" : "Бот не проверялся";
+  var link = safeHttpLink(lead.url);
+  var lookup = "https://www.google.com/search?q=" + encodeURIComponent([lead.name,lead.city,lead.c.address || "",lead.country].join(" "));
+  var main = info.mode === "bot" ? bot : site;
+  var more = info.mode === "bot" ? site : bot;
+  return '<div class="evidence"><b>' + main + '</b>' + (link ? ' · <a data-ext href="' + esc(link) + '">Открыть сайт ↗</a>' : "") +
+    (lead.reasons.length && lead.site !== "none" ? '<span>' + esc(lead.reasons.slice(0,2).join(". ")) + "</span>" : "") +
+    '<span>' + esc((info.sources || []).map(function (v) { return v.t; }).join(" · ")) + '</span></div>' +
+    channels(lead) +
+    '<div class="offer-copy"><small>Что предложить</small><b>' + esc(a.title) + '</b></div>' +
+    '<details class="prep"><summary>Подготовка и первое сообщение</summary>' +
+    '<p class="muted small">' + more + '</p><a class="lookup" data-ext target="_blank" rel="noopener noreferrer" href="' + esc(lookup) + '">Проверить компанию в поиске ↗</a>' +
+    '<ol><li>Сверьте название, адрес и контакты с карточкой на карте.</li><li>' + a.first + '</li><li>' + a.example + '</li></ol>' +
+    '<button class="btn" data-act="draft" data-v="prompt" data-id="' + lead.id + '">Скопировать задание для Codex</button>' +
+    '<h3>Первое сообщение' + (a.foreign ? " · EN" : "") + '</h3><p>' + esc(a.message) + '</p>' +
+    (a.foreign ? '<p class="muted small">Вариант по-русски</p><p>' + esc(a.ru) + '</p>' : '') +
+    '<button class="btn main" data-act="draft" data-v="message" data-id="' + lead.id + '">Копировать сообщение</button></details>';
+}
+
+function archiveDialog(restore) {
+  var n = Number(restore ? S.stats.archived : S.stats.found);
+  openSheet('<h2>' + (restore ? "Вернуть клиентов из архива?" : "Очистить весь список?") + '</h2><p>' +
+    (restore ? "В список вернутся все клиенты из архива" : "В архив попадут все ваши клиенты, включая скрытых фильтром") +
+    ' (' + n + '). Статусы сохранятся.</p><div class="del-btns"><button class="btn" data-act="close">Отмена</button>' +
+    '<button class="btn main" data-act="archive-confirm" data-id="' + n + '" data-v="' + (restore ? "restore" : "clear") +
+    '">' + (restore ? "Вернуть" : "В архив") + '</button></div>');
+}
+
+function searchModes() {
+  var modes = [
+    ["none", "Без сайта", "Свой сайт не указан. Ссылки на соцсети сохраним."],
+    ["bot", "Без бота", "В карточках и на доступном сайте нет ссылки на Telegram-бота."],
+    ["weak", "Слабый сайт", "Покажем, что мешает клиенту пользоваться сайтом."]
+  ];
+  return '<h3>Кого ищем</h3><div class="seg lead-modes">' + modes.map(function (m) {
+    return '<button data-act="flt" data-v="' + m[0] + '" aria-pressed="' + (m[0] === S.flt) + '" class="' +
+      (m[0] === S.flt ? "on" : "") + '">' + m[1] + '</button>';
+  }).join("") + '</div><p class="count-tip">' + modes.find(function (m) { return m[0] === S.flt; })[2] +
+    '</p>';
+}
+
+
 function leadCard(lead, index) {
   var status = lead.status || "new";
   var phones = leadPhones(lead);
@@ -689,9 +822,9 @@ function leadCard(lead, index) {
   var c = lead.c || {};
   var map = safeHttpLink(c.map || "");
   var address = c.address || (lead.info && lead.info.address) || "";
-  return '<article class="card lead" style="--i:' + index + '">' +
+  return '<article class="card lead" data-lead="' + esc(String(lead.id)) + '" style="--i:' + Math.min(index, 6) + '">' +
     '<div class="lhead"><b class="lname">' + esc(lead.name) + "</b>" +
-    '<button class="lx" data-act="leaddelask" data-id="' + encodeURIComponent(lead.id) + '" aria-label="Удалить лид">' + ic("x") + "</button></div>" +
+    '<button class="lx" data-act="leaddelask" data-id="' + encodeURIComponent(lead.id) + '" aria-label="В архив">' + ic("x") + "</button></div>" +
     '<p class="meta">' + esc(lead.niche || "") + (lead.niche ? " · " : "") + esc(lead.city) + "</p>" +
     (address ? '<p class="addr">' + esc(address) + "</p>" : "") +
     '<div class="phones">' + (phones.length
@@ -701,9 +834,10 @@ function leadCard(lead, index) {
         : "")
       : '<span class="meta">Телефон не указан на карте</span>') + "</div>" +
     (open && phones.length > 1 ? '<div class="ph-list">' + phones.slice(1).map(function (phone) { return telLink(phone, "tel alt"); }).join("") + "</div>" : "") +
+    leadGuide(lead) +
     '<div class="acts">' +
-    (map ? '<a class="btn main" data-ext href="' + esc(map) + '" target="_blank" rel="noopener">' + ic("pin") + "Открыть на карте</a>" : "") +
-    '<button class="btn" data-act="leadscript" data-id="' + encodeURIComponent(lead.id) + '">' + ic("spark") + "Скрипт</button></div>" +
+    (map ? '<a class="btn main" data-ext href="' + esc(map) + '" target="_blank" rel="noopener">' + ic("pin") + "Карта</a>" : "") +
+    '<button class="btn" data-act="leadscript" data-id="' + encodeURIComponent(lead.id) + '">' + ic("spark") + "Сообщение</button></div>" +
     '<div class="st">' + ["written", "replied", "rejected", "client"].map(function (key) {
       return '<button class="' + (status === key ? "on" : "") +
         '" data-act="status" data-id="' + encodeURIComponent(lead.id) +
@@ -711,25 +845,57 @@ function leadCard(lead, index) {
     }).join("") + "</div></article>";
 }
 
-function vLeads() {
-  var filtered = leads.filter(function (lead) {
-    return S.filter === "all" || lead.status === S.filter;
+var clientPage = 16;
+function filteredLeads() {
+  var query = normalizeSearch(S.clientQuery || "");
+  var digits = query.replace(/\D/g,"");
+  return leads.filter(function (lead) {
+    var match = S.filter === "latest" ? lead.info.search_id === S.searchId : S.filter === "all" || lead.status === S.filter;
+    if (!match || !query) return match;
+    var fields = [lead.name, lead.niche, lead.city, lead.country, lead.c.address, lead.c.ig,
+      lead.c.tg, lead.c.email, lead.c.fb, lead.c.li, lead.c.tt, lead.c.vkg, lead.c.vk];
+    return normalizeSearch(fields.join(" ")).indexOf(query) !== -1 ||
+      (!!digits && /^[+0-9 ()-]+$/.test(query) && leadPhones(lead).concat([lead.c.wa || ""]).some(function (phone) {
+        return String(phone).replace(/\D/g,"").indexOf(digits) !== -1;
+      }));
   });
-  return '<section class="screen"><div class="top"><h2>Лиды <small>' +
-    esc(S.stats.found == null ? leads.length : S.stats.found) +
-    '</small></h2><button class="icon-btn" data-act="export" aria-label="Скачать Excel">' +
+}
+function clientCount(rows) {
+  return !S.clientQuery && S.filter === "all" && S.stats.found != null ? S.stats.found : rows.length;
+}
+function clientCards(rows) {
+  var limit = S.visibleLeads || clientPage;
+  if (!rows.length) {
+    var text = S.clientQuery ? "По этому запросу нет совпадений" : leads.length ? "В этом фильтре пока пусто" : "Здесь появятся найденные компании";
+    return '<div class="empty">' + ic("list") + '<p>' + text + '</p><button class="btn" data-act="' +
+      (leads.length ? 'clear-query">Сбросить фильтры' : 'tab" data-v="search">Найти клиентов') + '</button></div>';
+  }
+  return '<div class="clients-grid">' + rows.slice(0,limit).map(leadCard).join("") + '</div>' +
+    (rows.length > limit ? '<button class="btn more-clients" data-act="more-leads">Показать ещё ' +
+      Math.min(clientPage, rows.length-limit) + ' · ' + limit + ' из ' + rows.length + '</button>' : '');
+}
+function updateClients() {
+  var rows = filteredLeads();
+  $("#client-count").textContent = String(clientCount(rows));
+  $("#client-results").innerHTML = clientCards(rows);
+}
+function vLeads() {
+  var filtered = filteredLeads();
+  return '<section class="screen"><div class="top"><h2>Клиенты <small id="client-count" aria-live="polite">' +
+    esc(clientCount(filtered)) + '</small></h2><button class="icon-btn" data-act="export" aria-label="Скачать Excel">' +
     ic("download") + "</button></div>" +
-    hstrip("filters", FILTERS.map(function (item) {
+    (leads.length ? '<input type="search" id="client-query" placeholder="Компания, город или телефон" aria-label="Поиск по клиентам" value="' + esc(S.clientQuery || "") + '">' : '') +
+    hstrip("filters", (S.searchId ? [["latest", "Последний поиск"]].concat(FILTERS) : FILTERS).map(function (item) {
       return '<button class="chip ' + (S.filter === item[0] ? "on" : "") +
         '" data-act="filter" data-v="' + item[0] + '">' + item[1] + "</button>";
     }).join("")) +
-    (isTrial() && leads.length ? trialMini() : "") +
-    (filtered.length
-      ? filtered.map(leadCard).join("")
-      : '<div class="empty">' + ic("list") + "<p>" +
-        (leads.length ? "В этом фильтре пока пусто" : "Здесь пока пусто") + "</p></div>") +
+    '<div class="archive-line">' +
+    (leads.length ? '<button data-act="archive">Очистить список</button>' : '') +
+    (S.stats.archived ? '<button data-act="archive" data-v="restore">Вернуть из архива (' + Number(S.stats.archived) + ')</button>' : '') +
+    '</div>' +
+    '<div id="client-results">' + clientCards(filtered) + '</div>' +
     (leads.length >= 1000
-      ? '<p class="muted small" style="text-align:center">Показаны последние 1000 лидов. Полный список можно выгрузить в Excel.</p>'
+      ? '<p class="muted small" style="text-align:center">Поиск по последним 1000 клиентам. Полный список можно выгрузить в Excel.</p>'
       : "") +
     (leads.length ? sourceNote() : "") +
     "</section>";
@@ -743,6 +909,9 @@ function sourceNote() {
       var t = String(item.t || "");
       if (t.indexOf("Google") === 0) used.google = true;
       else if (t === "2ГИС") used.dgis = true;
+      else if(t==="Overture Maps") used.overture=true;
+      else if(t==="Wikidata") used.wikidata=true;
+      else if(t==="ВКонтакте") used.vk=true;
       else used.osm = true;
     });
   });
@@ -750,7 +919,9 @@ function sourceNote() {
   if (used.osm || used.geoapify) parts.push('<a data-ext href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>');
   if (used.google) parts.push("Google Maps");
   if (used.dgis) parts.push("2ГИС");
-  parts.push("сайты самих компаний");
+  if(used.overture) parts.push('<a data-ext href="https://docs.overturemaps.org/attribution/">Overture Maps</a>');
+  if(used.wikidata) parts.push("Wikidata");
+  if(used.vk) parts.push("ВКонтакте");
   return '<p class="muted small srcnote">Данные организаций: ' + parts.join(", ") + ".</p>";
 }
 
@@ -854,7 +1025,7 @@ function vScripts() {
     "<li><b>Измените</b> любой скрипт под себя — он сохранится как ваш.</li>" +
     "<li><b>Сгенерируйте новый</b> вариант, если нужен другой текст.</li>" +
     "</ul>" +
-    '<p class="meta">Для конкретного бизнеса нажмите «Скрипт» в карточке лида — текст напишется с его названием.</p>' +
+    '<p class="meta">Для конкретного бизнеса нажмите «Сообщение» в карточке лида — текст напишется с его названием.</p>' +
     (S.admin ? '<p class="meta">Вы администратор: правка стандартного скрипта меняет его для всех.</p>' : "") +
     "</div></details>" +
     "<h3>Ниша</h3>" + pickBtn("sniche", nicheTitle(S.scriptNiche) || (niches[0] || {}).title || "", "Ниша") +
@@ -956,24 +1127,22 @@ function faqItem(question, answer) {
 
 function vFaq() {
   var steps = [
-    ["Выберите страну, город и нишу", "Город выбирается из списка. Вариант «Все крупные города» ищет сразу по нескольким большим городам страны."],
-    ["Нажмите «Найти»", "Парсер найдёт бизнесы на карте и проверит, что у них есть телефон. Каждый бизнес достаётся только вам."],
-    ["Откройте бизнес на карте", "Кнопка «Открыть на карте» покажет его карточку: сайт, соцсети, отзывы и часы работы."],
-    ["Напишите или позвоните", "Нажмите «Скрипт» — получите готовый текст с названием бизнеса."],
-    ["Отмечайте результат", "Статусы «Написал», «Ответил», «Отказ», «Клиент» помогают не потеряться и видеть свою воронку."]
+    ["Выберите страну, город и нишу", "Выберите город из списка или введите название вручную. Вариант «Все крупные города» ищет сразу по нескольким большим городам страны."],
+    ["Выберите, кому хотите написать", "Начните с режима «Без сайта». Для Telegram выберите «Без бота». Поиск слабых сайтов запускается отдельно."],
+    ["Уточните контакты и нажмите «Найти»", "Оба флажка вместе оставят только компании с телефоном и доступным профилем."],
+    ["Проверьте карточку", "Откройте карту, сопоставьте название, адрес и ссылки. Убедитесь, что у бизнеса ещё нет решения, которое вы предлагаете."],
+    ["Подготовьте пример", "Откройте «Подготовка и первое сообщение». Там есть план, задание для Codex и текст, который можно изменить перед отправкой."]
   ];
   var keys = [
-    ["Как найти клиентов?", "Выберите нишу и город и нажмите «Найти». Начните с ниш из кнопки <b>«Какие ниши требуют сайт/бот?»</b> на главной — там самые подходящие."],
-    ["Как связаться с бизнесом?", "У каждого лида есть телефон из карточки на карте. Если номеров несколько, нажмите на <b>стрелочку</b> рядом с номером. Сайт, соцсети и отзывы смотрите по кнопке <b>«Открыть на карте»</b>."],
-    ["Могу ли я получить того же клиента, что и другой участник?", "Нет. Каждый бизнес закрепляется <b>только за одним человеком</b>. Повторные поиски тоже не выдают уже полученных."],
-    ["Что такое пробный доступ?", "Каждому доступен <b>1 запрос до 10 лидов</b>. Если ничего не нашлось, запрос не списывается."],
-    ["Как получить полный доступ?", "Вступите в команду C&amp;C Family — подробности у @SUN9ISE. Если вам выдали ключ, введите его на главной или отправьте боту: <b>/key КОД</b>."],
-    ["Что писать бизнесу?", "Во вкладке <b>«Скрипты»</b> есть готовые тексты по нишам. В карточке лида кнопка «Скрипт» пишет текст под конкретный бизнес. «Ещё вариант» даёт другой текст."],
-    ["Какую нишу выбрать?", "Кнопка с огоньком на главной показывает, каким нишам сейчас больше всего нужен сайт или бот и что им предложить."],
+    ["Что означает «Без сайта»?", "В доступных источниках нет ссылки на собственный сайт компании. Страница в соцсети останется в контактах. Проверьте поисковую выдачу перед обращением."],
+    ["Почему мало результатов?", "Поиск пропускает уже выданные компании. Выберите соседний город или снимите флажок «С открытой соцсетью». Многие профили требуют входа, поэтому не проходят автоматическую проверку."],
+    ["Как проверяются соцсети?", "Отметка «Страница открылась» означает, что сервис ответил при проверке. Сверьте профиль с названием компании. Если доступность не подтверждена, появится «Проверьте контакт»."],
+    ["Как вернуть клиентов?", "Кнопка «Очистить список» отправляет все активные карточки в архив. Нажмите «Вернуть из архива», чтобы восстановить их вместе со статусами."],
+    ["Что писать бизнесу?", "В карточке раскройте первый текст. Кнопка «Сообщение» предложит дополнительные варианты. Во вкладке «Скрипты» есть шаблоны для разных ниш."],
     ["Зачем отмечать статусы?", "Чтобы видеть, кому уже написали, кто ответил и кто стал клиентом. Это же видно во вкладке «Статистика»."],
-    ["Как выгрузить лиды?", "На вкладке «Лиды» нажмите кнопку загрузки — Excel-файл придёт в чат с ботом."],
+    ["Как выгрузить лиды?", "На вкладке «Клиенты» нажмите кнопку загрузки — Excel-файл придёт в чат с ботом."],
     ["Что такое лимит?", "Для участников — сколько лидов можно получить за день. Если поиск нашёл меньше, остаток возвращается."],
-    ["В каких странах работает?", "14 стран: Россия, Украина, Беларусь, Казахстан, Узбекистан, Кыргызстан, Армения, Азербайджан, Грузия, Молдова, Польша, Литва, Германия, ОАЭ. В каждой — от 60 до 150 городов, от крупных к небольшим."],
+    ["В каких странах работает?", "В списке есть Ирландия и другие страны Европы. Для остальных регионов введите город вручную. Результат зависит от покрытия карт."],
     ["Номер не отвечает или данные устарели", "Бизнесы иногда меняют номера, а карты обновляются не сразу. Откройте бизнес на карте — там обычно актуальный телефон."]
   ];
   return '<section class="screen"><h2>Вопросы</h2>' +
@@ -1236,6 +1405,11 @@ function countUp(element, value) {
 }
 
 function render(keepScroll) {
+  if(isTrial() && !S.admin) {
+    $("#tabs").innerHTML="";
+    $("#app").innerHTML='<section class="screen"><div class="hello">Поиск клиентов</div><div class="card"><h2>Доступ для резидентов</h2><p>Поиск, контакты и готовые сообщения входят в C&amp;C Family. Сохранённые клиенты останутся в твоём аккаунте.</p><a class="primary" href="/#join">Как вступить в C&amp;C Family</a></div></section>';
+    return;
+  }
   var oldScroll = window.scrollY;
   var views = {
     "search": S.loading ? loadingView : vSearch,
@@ -1248,7 +1422,18 @@ function render(keepScroll) {
   if (S.tab === "admin" && !S.admin) S.tab = "search";
   var strips = keepScroll ? saveStrips($("#app")) : {};
   $("#app").classList.toggle("still", Boolean(keepScroll));
+  var expanded = new Set();
+  if (keepScroll) document.querySelectorAll(".lead .prep[open]").forEach(function (item) {
+    expanded.add(item.closest(".lead").dataset.lead);
+  });
+  var oldCover = $(".city-cover video");
   $("#app").innerHTML = views[S.tab]();
+  if (expanded.size) document.querySelectorAll(".lead").forEach(function (card) {
+    if (expanded.has(card.dataset.lead)) card.querySelector(".prep").open = true;
+  });
+  var newCover = $(".city-cover video");
+  if (oldCover && newCover) newCover.replaceWith(oldCover);
+  watchCity();
   restoreStrips(strips, $("#app"));
   $("#tabs").innerHTML = TABS.filter(function (tab) {
     return tab[0] !== "admin" || S.admin;
@@ -1297,7 +1482,7 @@ function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   try { localStorage.setItem("cc_theme", theme); } catch (_) {}
   $("#theme").innerHTML = ic(theme === "dark" ? "sun" : "moon");
-  var background = theme === "dark" ? "#0e0f11" : "#f2f2f4";
+  var background = theme === "dark" ? "#101010" : "#f2f2f2";
   document.querySelector('meta[name="theme-color"]').content = background;
   try {
     if (tg) {
@@ -1308,29 +1493,27 @@ function setTheme(theme) {
 }
 
 function saveLeadStatus(lead, nextStatus) {
-  var previous = lead.status;
-  lead.status = nextStatus;
-  render(true);
+  if (lead.saving) return;
+  lead.saving = true;
   api("/api/leads/" + encodeURIComponent(lead.id) + "/status", {
     method: "POST", body: JSON.stringify({ status: nextStatus })
   }).then(function () {
-    return loadStats();
-  }).then(function () {
+    var current = findLead(lead.id);
+    if (current) current.status = nextStatus;
     if (S.tab === "leads") render(true);
-    toast("Статус лида обновлён.");
+    toast("Статус сохранён");
+    loadStats().catch(function () { toast("Статус сохранён. Статистика обновится позже."); });
   }).catch(function (error) {
-    lead.status = previous;
-    render(true);
     toast(error.message);
-  });
+  }).finally(function () { lead.saving = false; });
 }
 
 function askDeleteLead(lead) {
-  openSheet('<div class="top"><h2>Удалить лид?</h2><button class="icon-btn" data-act="close" aria-label="Закрыть">' + ic("x") + "</button></div>" +
+  openSheet('<div class="top"><h2>Убрать клиента в архив?</h2><button class="icon-btn" data-act="close" aria-label="Закрыть">' + ic("x") + "</button></div>" +
     '<p class="del-q">«' + esc(lead.name) + "»" + (lead.city ? " · " + esc(lead.city) : "") + "</p>" +
-    '<p class="muted small">Лид пропадёт из списка, и этот бизнес больше не попадёт в поиск. Вернуть его будет нельзя.</p>' +
+    '<p class="muted small">Карточка сохранится. Вернуть весь архив можно в разделе «Клиенты».</p>' +
     '<div class="del-btns"><button class="btn" data-act="close">Отмена</button>' +
-    '<button class="btn danger" data-act="leaddel" data-id="' + encodeURIComponent(lead.id) + '">' + ic("trash") + "Удалить</button></div>");
+    '<button class="btn danger" data-act="leaddel" data-id="' + encodeURIComponent(lead.id) + '">' + ic("trash") + "В архив</button></div>");
 }
 
 function deleteLead(lead, button) {
@@ -1341,7 +1524,7 @@ function deleteLead(lead, button) {
     if (S.stats && S.stats.found) S.stats.found = Math.max(0, Number(S.stats.found) - 1);
     closeSheet();
     if (S.tab === "leads") render(true);
-    toast("Лид удалён.");
+    toast("Клиент в архиве");
     loadStats().then(function () { if (S.tab === "leads") render(true); }).catch(function () {});
   }).catch(function (error) {
     if (button) button.disabled = false;
@@ -1361,6 +1544,15 @@ function adminAction(path, body, message) {
 function findLead(id) {
   return leads.filter(function (item) { return String(item.id) === String(id); })[0];
 }
+
+document.addEventListener("change", function (event) {
+  if (event.target.id === "need-phone") S.onlyPhone = event.target.checked;
+  if (event.target.id === "need-social") {
+    S.onlySocial = event.target.checked;
+    $("#social-tip").hidden = !S.onlySocial;
+  }
+  if ($(".query-note")) $(".query-note").textContent = queryNote();
+});
 
 function clickHandler(event) {
   var target = event.target;
@@ -1399,7 +1591,20 @@ function clickHandler(event) {
   var value = button.dataset.v;
   var id = button.dataset.id ? decodeURIComponent(button.dataset.id) : "";
 
-  if (action === "tab") {
+  if (action === "manual-city") {
+    var city = $("#psearch").value.trim();
+    if (city && city.length <= 80) applyPick("city", city);
+  } else if (action === "draft") {
+    var customer = findLead(id);
+    if (customer) copyText(pitch(customer)[value]);
+  } else if (action === "archive") {
+    archiveDialog(value === "restore");
+  } else if (action === "archive-confirm") {
+    button.disabled = true;
+    api("/api/leads/archive", {method:"POST",body:JSON.stringify({expected:Number(id),restore:value==="restore"})})
+      .then(function () { S.filter = "all"; S.searchId = ""; S.clientQuery = ""; S.visibleLeads = clientPage; closeSheet(); return refreshAll(); })
+      .catch(function (e) { closeSheet(); toast(e.message); refreshAll().catch(function () {}); });
+  } else if (action === "tab") {
     S.tab = value;
     if (S.tab === "admin") {
       render();
@@ -1420,8 +1625,13 @@ function clickHandler(event) {
   } else if (action === "count") {
     S.count = Number(value);
     render(true);
-  } else if (action === "filter") {
-    S.filter = value;
+  } else if (action === "more-leads") {
+    S.visibleLeads = (S.visibleLeads || clientPage) + clientPage;
+    render(true);
+  } else if (action === "clear-query" || action === "filter") {
+    if (action === "clear-query") S.clientQuery = "";
+    S.visibleLeads = clientPage;
+    S.filter = value || "all";
     render(true);
   } else if (action === "go") {
     go();
@@ -1592,6 +1802,12 @@ function clickHandler(event) {
 
 document.addEventListener("click", clickHandler);
 document.addEventListener("input", function (event) {
+  if (event.target.id === "client-query") {
+    S.clientQuery = event.target.value;
+    S.visibleLeads = clientPage;
+    updateClients();
+    return;
+  }
   if (event.target.id === "city") S.city = event.target.value;
   if (event.target.id === "cn") S.custom = event.target.value;
   if (event.target.id === "my-q") {
@@ -1606,6 +1822,11 @@ document.addEventListener("input", function (event) {
   }
   if (event.target.id === "psearch") {
     var query = normalizeSearch(event.target.value);
+    var use = $(".manual-city");
+    if (use) {
+      use.hidden = !query || query.length > 80;
+      use.textContent = "Искать в городе «" + event.target.value.trim() + "»";
+    }
     var shown = 0;
     document.querySelectorAll("#plist button").forEach(function (node) {
       var match = !query || node.dataset.s.indexOf(query) >= 0;

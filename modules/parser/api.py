@@ -34,7 +34,7 @@ from .config import (
     is_admin_user,
 )
 from .lead_identity import claim_tokens
-from . import parser as search_engine
+from . import parser as search_engine, config as parser_config
 from .parser import GeoError, normalize_url, run_search
 
 log = logging.getLogger("parser_cc.api")
@@ -95,7 +95,7 @@ def trial_over_payload(found: int | None = None) -> dict:
     }
 
 
-async def current_user(init_data: str | None) -> dict:
+async def current_user(init_data: str | None, *, guest: bool = False) -> dict:
     user = verify_init_data(init_data or "")
     if not user:
         raise HTTPException(401, "Не удалось проверить вход Telegram. Закройте и откройте приложение снова.")
@@ -109,6 +109,11 @@ async def current_user(init_data: str | None) -> dict:
                 "contact": CONTACT_USERNAME,
             },
         )
+    from cc.maintenance import matches
+    if matches(user["id"], user.get("username")):
+        row = dict(row, approved=1)
+    if not guest and not db.is_member(row) and not is_admin(row):
+        raise HTTPException(403, "Поиск клиентов, контакты и скрипты доступны резидентам C&C Family.")
     return row
 
 
@@ -133,17 +138,14 @@ async def access_info(user: dict) -> dict:
     if member:
         info.update(limit=user["daily_limit"], used=await db.used_today(user["id"]), max_count=200)
     else:
-        left = db.trial_left(user, TRIAL_SEARCHES)
-        info.update(searches_left=left, max_count=TRIAL_LEADS, trial_over=left <= 0)
-        if left <= 0:
-            found = (await db.stats(user["id"])).get("found", 0)
-            info["trial_message"] = trial_over_payload(found)["message"]
+        info.update(searches_left=0, trial_searches=0, max_count=0, trial_over=True,
+                    trial_message="Вступи в C&C Family, чтобы искать клиентов и открывать контакты.")
     return info
 
 
 @app.get("/api/me")
 async def api_me(x_init_data: str | None = Header(None, alias="X-Init-Data")):
-    user = await current_user(x_init_data)
+    user = await current_user(x_init_data, guest=True)
     await db.mark_app_opened(user["id"])
     access = await access_info(user)
     return {
@@ -156,6 +158,12 @@ async def api_me(x_init_data: str | None = Header(None, alias="X-Init-Data")):
         "access": access,
         "niches": niches.public_list(),
         "countries": countries.public_list(),
+        "sources": [label for label, on in (
+            ("OpenStreetMap", True), ("Wikidata", parser_config.WIKIDATA_ENABLED),
+            ("Overture Maps", parser_config.OVERTURE_CLOUD or parser_config.OVERTURE_DB.is_file()), ("VK", parser_config.VK_SERVICE_TOKEN),
+            ("Google Maps", parser_config.GOOGLE_PLACES_API_KEY), ("2ГИС", parser_config.DGIS_API_KEY),
+            ("Geoapify", parser_config.GEOAPIFY_API_KEY)
+        ) if on],
         "ai": AI_ENABLED,
     }
 
@@ -170,7 +178,9 @@ class SearchRequest(BaseModel):
     city: str = Field(default="", max_length=80)
     niche: int = Field(ge=0, le=99)
     custom: str = Field(default="", max_length=80)
-    flt: str = Field(default="both", pattern=r"^(none|weak|both|bot|all)$")
+    require_phone: bool = False
+    require_social: bool = False
+    flt: str = Field(default="none", pattern=r"^(none|weak|both|bot|all)$")
     count: int = Field(ge=1, le=200)
 
 
@@ -180,6 +190,9 @@ async def api_search(
     x_init_data: str | None = Header(None, alias="X-Init-Data"),
 ):
     user = await current_user(x_init_data)
+    code = request.country.upper()
+    if code not in countries.COUNTRIES or (not request.city.strip() and not countries.cities(code)):
+        raise HTTPException(422, "Выберите страну и укажите город.")
     if not niches.valid(request.niche):
         raise HTTPException(422, "Неизвестная ниша.")
     if request.niche == niches.CUSTOM and not search_engine.custom_term(request.custom):
@@ -307,14 +320,18 @@ async def _worker(
                 geo_budget=geo_budget,
                 on_source_error=db.log_source_error,
                 on_analyzed=db.record_analyzed,
+                require_phone=request.require_phone,
+                require_social=request.require_social,
             )
+        for lead in leads:
+            lead.setdefault("info", {})["search_id"] = job_id
         claimed = await db.claim_leads(user_id, leads)
         found = len(claimed)
         if trial:
             if found == 0:
                 await db.refund_trial(user_id)
         else:
-            charged = max(1, found)
+            charged = found
             await db.adjust_usage(user_id, usage_day, charged - request.count)
         await db.job_update(
             job_id,
@@ -324,11 +341,11 @@ async def _worker(
         )
         text = f"<b>Поиск завершён</b>\n\nНайдено новых лидов: <b>{found}</b>."
         if found:
-            text += "\nОни уже во вкладке «Лиды»."
+            text += "\nОни уже во вкладке «Клиенты»."
         if found < request.count:
             text += (
-                "\n\nБольше новых организаций здесь не нашлось — "
-                "попробуйте другой город или нишу."
+                "\n\nПо выбранным условиям меньше совпадений. "
+                "Попробуйте другой город или нишу."
             )
             if trial and found == 0:
                 text += "\nПробный запрос не списан."
@@ -385,6 +402,20 @@ async def api_leads(
     if status != "all" and status not in STATUSES:
         raise HTTPException(400, "Неизвестный статус.")
     return {"leads": await db.list_leads(user["id"], status, limit)}
+
+
+class ArchiveRequest(BaseModel):
+    restore: bool = False
+    expected: int = Field(ge=1)
+
+
+@app.post("/api/leads/archive")
+async def archive_leads(body: ArchiveRequest, x_init_data: str | None = Header(None, alias="X-Init-Data")):
+    user = await current_user(x_init_data)
+    changed = await db.archive_leads(user["id"], body.restore, body.expected)
+    if changed != body.expected:
+        raise HTTPException(409, "Список изменился. Обновите его перед подтверждением.")
+    return {"changed": changed}
 
 
 class StatusRequest(BaseModel):
@@ -460,7 +491,7 @@ KEY_RESULTS = {
 
 @app.post("/api/key")
 async def api_key(body: KeyRequest, x_init_data: str | None = Header(None, alias="X-Init-Data")):
-    user = await current_user(x_init_data)
+    user = await current_user(x_init_data, guest=True)
     result, key = await db.redeem_key(user["id"], user["username"], body.code.strip())
     if result != "ok":
         raise HTTPException(400, KEY_RESULTS[result])

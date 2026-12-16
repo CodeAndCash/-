@@ -74,7 +74,7 @@ def test_locked_lesson_hides_body_but_shows_outline(client):
     f = client.get(f"/api/content/{free['id']}", headers=headers(1002)).json()
     assert f["locked"] is False and len(f["body"]) > 200 and f["next"]
     c = client.get(f"/api/content/{closed['id']}", headers=headers(1002)).json()
-    assert c["locked"] is True and c["body"] == "" and c["outline"] and c["intro"]
+    assert c["locked"] is True and c["body"] == "" and c["outline"] and not c["intro"]
     # закрытое нельзя отметить пройденным
     assert client.post(f"/api/content/{closed['id']}/done", json={"done": True}, headers=headers(1002)).status_code == 403
     assert client.post(f"/api/content/{free['id']}/done", json={"done": True}, headers=headers(1002)).json()["done"]
@@ -82,6 +82,7 @@ def test_locked_lesson_hides_body_but_shows_outline(client):
 
 def test_marathon_opens_next_day_tomorrow(client):
     uid = 1003
+    run(access.grant(uid, "base", 30, notify=False))
     days = client.get("/api/marathon", headers=headers(uid)).json()["days"]
     client.post(f"/api/content/{days[0]['id']}/done", json={"done": True}, headers=headers(uid))
     state = client.get("/api/marathon", headers=headers(uid)).json()
@@ -122,11 +123,11 @@ def test_card_checkout_and_payment_grant_everything(client):
     assert any(m[0] == uid and "Оплата прошла" in m[1] for m in sent.messages)
     assert any(m[0] == ADMIN_ID and "Оплата" in m[1] for m in sent.messages)
 
-    # парсер и скрипты открылись, оценки добавились
+    # Парсер открылся, выводимый из эксплуатации модуль не меняет архив.
     from modules.evaluation import db as eval_db
     from modules.parser import db as parser_db
     assert parser_db.is_member(run(parser_db.get_user(uid)))
-    assert eval_db.quota(run(eval_db.get_user(uid)))["credits"] == config.EVAL_RESIDENT_CREDITS
+    assert run(eval_db.get_user(uid)) is None
 
     # закрытый урок теперь открыт
     lessons = client.get("/api/content?kind=lesson", headers=headers(uid)).json()["items"]
@@ -341,7 +342,20 @@ def test_members_manual(client):
 
 # ---------- Оценка работ из приложения ----------
 
-def test_eval_submit_from_app(client):
+def test_retired_evaluation_is_unavailable(client):
+    for path in ("/eval/", "/eval/api/me", "/api/eval", "/api/eval/1", "/api/admin/works"):
+        assert client.get(path, headers=headers(ADMIN_ID)).status_code == 404
+    for path in ("/api/eval/submit", "/api/admin/works/1/recheck"):
+        assert client.post(path, headers=headers(ADMIN_ID)).status_code == 404
+
+
+@pytest.fixture
+def legacy_evaluation(monkeypatch):
+    """Продолжаем проверять совместимость старых заявок при откате."""
+    monkeypatch.setattr(config, "EVALUATION_ENABLED", True)
+
+
+def test_eval_submit_from_app(client, legacy_evaluation):
     uid = 7001
     client.get("/api/bootstrap", headers=headers(uid))
     media = [{"type": "photo", "file_id": "F1", "size": 10}]
@@ -358,14 +372,14 @@ def test_eval_submit_from_app(client):
     assert notify.call_count <= 1
 
 
-def test_eval_rejects_bad_files(client):
+def test_eval_rejects_bad_files(client, legacy_evaluation):
     r = client.post("/api/eval/submit", headers=headers(7002), files=[("files", ("a.txt", b"hi", "text/plain"))])
     assert r.status_code == 422
 
 
 # ---------- Модули на своих адресах ----------
 
-def test_modules_mounted(client):
+def test_modules_mounted(client, legacy_evaluation):
     assert client.get("/parser/api/me", headers=headers(8001)).status_code == 200
     assert client.get("/eval/api/me", headers=headers(8001)).status_code == 403   # админка оценок — только админам
     for path in ("/", "/parser/", "/eval/", "/cc/embed.js", "/icons.js", "/fonts/Onest.woff"):
@@ -492,27 +506,27 @@ def test_skills_plugins_prompts_catalog(client):
     assert c["prompt"] >= 99 and c["material"] == 11 and c["free"] == 5
     assert d["links"]["chat"] == ""                       # гостю ссылку на чат не отдаём
     skills = client.get("/api/content?kind=skill", headers=headers(1301)).json()["items"]
-    assert sum(s["free"] for s in skills) == 10
+    assert not any(s["free"] for s in skills)
     authored = [s for s in skills if s["module"] == "Авторские C&C"]
     assert len(authored) == 17 and all(s["locked"] for s in authored)
     assert any(s["module"] == "Главное: Strix и UI Skills" and s["title"] == "find-security-vulnerabilities-in-code" for s in skills)
     codex = client.get("/api/content?kind=cskill", headers=headers(1301)).json()["items"]
-    assert any(s["title"] == "vercel-deploy" for s in codex) and sum(s["free"] for s in codex) == 10
+    assert any(s["title"] == "vercel-deploy" for s in codex) and not any(s["free"] for s in codex)
     assert any(s["module"] == "Сайты: UI и UX" for s in skills)
     prompts = client.get("/api/content?kind=prompt", headers=headers(1301)).json()["items"]
-    assert sum(p["free"] for p in prompts) == 10 and all(p["module"] for p in prompts)
-    # бесплатный скилл открыт и содержит команду установки
-    free = next(s for s in skills if s["free"])
-    body = client.get(f"/api/content/{free['id']}", headers=headers(1301)).json()["body"]
+    assert not any(p["free"] for p in prompts) and all(p["module"] for p in prompts)
+    run(access.grant(1311, "base", 30, notify=False))
+    free = next(s for s in skills if s["module"] != "Авторские C&C")
+    body = client.get(f"/api/content/{free['id']}", headers=headers(1311)).json()["body"]
     assert "npx skills add" in body and "github.com/" in body
     # авторский закрыт: видно описание, текста SKILL.md нет
     closed = client.get(f"/api/content/{authored[0]['id']}", headers=headers(1301)).json()
-    assert closed["locked"] and closed["body"] == "" and closed["intro"]
+    assert closed["locked"] and closed["body"] == "" and not closed["intro"]
     guides = client.get("/api/content?kind=guide", headers=headers(1301)).json()["items"]
-    assert {g["module"] for g in guides} >= {"Скиллы", "Плагины"} and not any(g["locked"] for g in guides)
+    assert {g["module"] for g in guides} >= {"Скиллы", "Плагины"} and all(g["locked"] for g in guides)
     plugins = client.get("/api/content?kind=plugin", headers=headers(1301)).json()["items"]
-    pfree = next(p for p in plugins if p["free"])
-    assert "@claude-plugins-official" in client.get(f"/api/content/{pfree['id']}", headers=headers(1301)).json()["body"]
+    pfree = next(p for p in plugins if p["module"] != "Авторские C&C")
+    assert "@claude-plugins-official" in client.get(f"/api/content/{pfree['id']}", headers=headers(1311)).json()["body"]
 
 
 def test_resident_gets_chat_link(client):
@@ -565,6 +579,7 @@ def test_old_prompts_get_sections():
 
 
 def test_parser_own_scripts_library(client):
+    run(access.grant(1303, "base", 30, notify=False))
     h = headers(1303)
     r = client.post("/parser/api/scripts", json={"niche": 2, "kind": "call", "title": "Звонок — мой вариант", "body": "Текст"}, headers=h)
     assert r.status_code == 200
@@ -639,7 +654,25 @@ def test_revoke_kicks_from_remembered_chats():
     assert not db.is_resident(run(db.get_user(uid)))
 
 
-def test_freebot_steps_open_for_guests(client):
+def test_minimal_guest_access(client):
+    h = headers(1406)
+    for k in content.KINDS:
+        items = client.get("/api/content?kind=" + k, headers=h).json()["items"]
+        if k == "review" or not items:
+            continue
+        limit = int(k in ("lesson", "marathon"))
+        assert [x["id"] for x in items if not x["locked"]] == [x["id"] for x in items[:limit]]
+        item = items[-1]
+        detail = client.get(f"/api/content/{item['id']}", headers=h).json()
+        assert detail["locked"] and not detail["body"] and not detail["intro"]
+        assert client.post(f"/api/content/{item['id']}/done", headers=h, json={"done": True}).status_code == 403
+    for url in ("leads", "scripts", "stats", "demand?country=IE"):
+        assert client.get("/parser/api/" + url, headers=h).status_code == 403
+    assert client.post("/parser/api/search", headers=h, json={"country":"IE", "city":"Dublin", "niche":1, "count":2}).status_code == 403
+
+
+def test_freebot_steps_open_for_members(client):
+    run(access.grant(1405, "base", 30, notify=False))
     items = client.get("/api/content?kind=free", headers=headers(1405)).json()["items"]
     assert {i["module"] for i in items} == {"start", "site", "bot", "dash", "done"} and not any(i["locked"] for i in items)
     start = next(i for i in items if i["module"] == "start")
@@ -747,7 +780,7 @@ def test_card_link_button_and_manual_confirm(client):
     client.put("/api/admin/settings", json={"members_manual": 0, "card_link": "https://t.me/m/KXcCg7quZGFh"}, headers=headers(ADMIN_ID))
 
 
-def test_ai_review_on_submit_and_admin_list(client):
+def test_ai_review_on_submit_and_admin_list(client, legacy_evaluation):
     import io
     from PIL import Image
     from cc import ai_review
@@ -795,3 +828,30 @@ def test_ai_review_on_submit_and_admin_list(client):
             assert False
         except ValueError:
             pass
+
+
+def test_broadcast_test_only_current_admin(client):
+    sent = Sent()
+    path = "/api/admin/broadcast/test"
+    body = {"audience": "all", "uid": 777, "text": '<b>Тест</b> <i>&lt;b&gt;</i> <a href="javascript:x">X</a>'}
+    with fake_bot(sent), patch("cc.db.audience", side_effect=AssertionError), patch("cc.api.spawn", side_effect=AssertionError):
+        assert client.post(path, headers=headers(7766), json=body).status_code == 403
+        assert client.post(path, headers=headers(ADMIN_ID), json=body).status_code == 200
+        assert len(sent.messages) == 1
+        uid, text, kw = sent.messages[0]
+        assert uid == ADMIN_ID and text == "<b>Тест</b> <i>&lt;b&gt;</i> X"
+        assert kw["reply_markup"]
+        assert client.post(path, headers=headers(ADMIN_ID), json={"text": "<b> </b>"}).status_code == 422
+        assert client.post(path, headers=headers(ADMIN_ID), json={"text": "a" * 4097}).status_code == 422
+        body.update(text="<u>" + "x" * 4096 + "</u>", image="aGk=", button=False)
+        assert client.post(path, headers=headers(ADMIN_ID), json=body).status_code == 200
+        assert len(sent.messages) == 3 and all(m[0] == ADMIN_ID for m in sent.messages)
+        assert sent.messages[1][1] is None and sent.messages[2][1] == body["text"]
+        assert not sent.messages[2][2]["reply_markup"]
+
+
+def test_broadcast_telegram_error(client):
+    from aiogram.exceptions import TelegramAPIError
+    with patch("cc.api.send_post", AsyncMock(side_effect=TelegramAPIError(method=None, message="Rejected"))):
+        response = client.post("/api/admin/broadcast/test", headers=headers(ADMIN_ID), json={"text": "проба"})
+    assert response.status_code == 502

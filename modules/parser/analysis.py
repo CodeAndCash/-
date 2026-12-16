@@ -339,11 +339,13 @@ class TelegramChecker:
                     timeout=aiohttp.ClientTimeout(total=8),
                     headers={"User-Agent": "Mozilla/5.0 (compatible; ParserCC/2.0)"},
                 ) as response:
-                    if response.status != 200:
+                    if response.status in (404, 410):
+                        result = False
+                    elif response.status != 200:
                         result = None
                     else:
                         body = (await response.content.read(60_000)).decode("utf-8", "ignore")
-                        result = "tgme_page_title" in body
+                        result = True if "tgme_page_title" in body else None
             except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
                 result = None
         self.cache[key] = result
@@ -351,13 +353,13 @@ class TelegramChecker:
 
 
 class SocialChecker:
-    """Проверяет, что страница ВКонтакте или Instagram ещё существует.
+    """Проверяет, что страница ВКонтакте, Facebook или Instagram ещё существует.
 
     Данные карт бывают старыми: сообщество удалили или переименовали. Такие
     ссылки не показываем. True — страница есть, False — её нет, None — не удалось
     проверить (например, сайт попросил войти); тогда ссылку оставляем."""
 
-    URLS = {"vk": "https://vk.com/{}", "ig": "https://www.instagram.com/{}/"}
+    URLS = {"tt": "https://www.tiktok.com/@{}", "li": "https://www.linkedin.com/company/{}/", "fb": "{}", "vk": "https://vk.com/{}", "ig": "https://www.instagram.com/{}/"}
     DEAD_MARKERS = (
         "страница удалена", "страница не найдена", "page not found", "this page has either been deleted",
         "сообщество заблокировано", "страница заблокирована", "sorry, this page isn't available",
@@ -371,6 +373,8 @@ class SocialChecker:
 
     async def exists(self, kind: str, name: str) -> bool | None:
         key = (kind, name.lstrip("@").lower())
+        if kind == "fb" and not name.startswith("https://www.facebook.com/"):
+            return None
         if not key[1] or kind not in self.URLS:
             return None
         if key in self.cache:
@@ -379,8 +383,8 @@ class SocialChecker:
         async with self.semaphore:
             try:
                 async with self.session.get(
-                    self.URLS[kind].format(key[1]),
-                    timeout=aiohttp.ClientTimeout(total=10),
+                    self.URLS[kind].format(name if kind == "fb" else key[1]),
+                    timeout=aiohttp.ClientTimeout(total=6),
                     headers={
                         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                                       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
@@ -393,10 +397,16 @@ class SocialChecker:
                         body = (await response.content.read(200_000)).decode("utf-8", "ignore").lower()
                         if any(marker in body for marker in self.DEAD_MARKERS):
                             result = False
+                        elif any(value in str(response.url).lower() for value in ("/login", "/accounts/", "/challenge", "/checkpoint")):
+                            result = None
+                        elif kind in ("tt", "li"):
+                            observed = cn.extra_profile(kind, str(response.url))
+                            result = True if "og:title" in body and observed.lower() == key[1] and key[1] in body else None
                         elif kind == "ig":
                             result = True if f"@{key[1]}" in body or f'"username":"{key[1]}"' in body else None
                         else:
-                            result = True if "<title>" in body else None
+                            observed = cn.facebook(str(response.url)) if kind == "fb" else cn.vk(str(response.url))
+                            result = True if "og:title" in body and observed.lower() == key[1] else None
             except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
                 result = None
         self.cache[key] = result

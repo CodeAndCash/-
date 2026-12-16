@@ -188,7 +188,7 @@ def claim_tokens(lead: dict) -> set[str]:
         tokens.add("domain:" + domain)
     if parts["telegram"]:
         tokens.add("tg:" + parts["telegram"])
-    for key, prefix in (("ig", "ig:"), ("vk", "vk:"), ("vkg", "vk:")):
+    for key, prefix in (("ig", "ig:"), ("li", "li:"), ("tt", "tt:"), ("fb", "fb:"), ("vk", "vk:"), ("vkg", "vk:")):
         value = normalize_text(contacts.get(key))
         if value:
             tokens.add(prefix + value)

@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#090909">
+<title>C&amp;C Family · Продукт обновляется</title>
+<link rel="icon" href="/img/bird.svg" type="image/svg+xml">
+<style>
+@font-face{font-family:Onest;src:url(/fonts/Onest.woff?v=1) format("woff");font-weight:100 900;font-display:swap}
+:root{color-scheme:dark;background:#090909;color:#f5f5f5;font:16px/1.45 Onest,system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;align-items:center;text-align:center;padding:calc(30px + env(safe-area-inset-top,0px)) 0 calc(32px + env(safe-area-inset-bottom,0px));background:radial-gradient(ellipse at 50% 40%,#181818,transparent 58%)}
+header{display:flex;align-items:center;gap:8px;font-size:17px;font-weight:720;letter-spacing:-.035em}
+header img{width:26px;height:26px;filter:brightness(0) invert(1)}
+main{width:min(100%,760px);padding:16px 0 4vh}
+.scene{height:clamp(168px,37vh,328px);width:100%;position:relative;overflow:hidden;mask-image:radial-gradient(ellipse 52% 54%,#000 55%,transparent 100%)}
+video{width:100%;height:100%;display:block;object-fit:cover}
+h1{font-size:clamp(26px,6.65vw,44px);line-height:1.08;letter-spacing:-.046em;font-weight:730;text-wrap:balance;padding:0 12px;margin:12px auto 16px}
+p{font-size:clamp(17px,3vw,20px);color:#e2e2e2;margin:0;font-weight:500;line-height:1.4}
+small{display:block;color:#a6a6a6;font-size:clamp(15px,2.4vw,17px);margin-top:4px}
+footer{width:112px;height:3px;border-radius:4px;background:#282828;overflow:hidden}
+footer:after{content:"";display:block;width:40%;height:100%;border-radius:4px;background:linear-gradient(90deg,#666,#fff,#666);animation:working 2s cubic-bezier(.5,0,.5,1) infinite alternate}
+button{color:#111;background:#fafafa;border:0;border-radius:50px;font:inherit;font-weight:600;padding:12px 24px;margin-top:24px}
+@keyframes working{from{transform:translateX(-22%)}to{transform:translateX(172%)}}
+@media(max-height:520px){body{padding-block:14px}main{padding:0 0 12px}.scene{height:clamp(96px,36vh,160px)}h1{margin:4px auto 8px;font-size:26px}small{margin:0}}
+@media(prefers-reduced-motion:reduce){footer:after{animation:none;transform:translateX(75%)}}
+</style>
+<script defer src="https://telegram.org/js/telegram-web-app.js?63"></script>
+</head>
+<body>
+<header><img alt="" src="/img/bird.svg">C&amp;C Family</header>
+<main>
+  <div class="scene" aria-hidden="true">
+    <video muted loop playsinline poster="/media/updating.jpg" preload="none"></video>
+  </div>
+  <div role="status">
+    <h1>Продукт обновляется</h1>
+    <p>Просим прощения</p>
+    <small>(скоро будет сладость)</small>
+  </div>
+  <button type="button" hidden onclick="location.reload()">Попробовать ещё раз</button>
+</main>
+<footer aria-hidden="true"></footer>
+<script>
+(function () {
+  var clip = document.querySelector("video");
+  var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
+  function animate() {
+    if (!clip.isConnected || document.hidden || (reduced && reduced.matches) ||
+        (navigator.connection && navigator.connection.saveData)) {
+      if (!clip.paused) clip.pause();
+      return;
+    }
+    clip.muted = true;
+    if (!clip.src) clip.src = "/media/updating.mp4";
+    var play = clip.play();
+    if (play) play.catch(function () {});
+  }
+  animate();
+  document.addEventListener("visibilitychange", animate);
+  if (reduced && reduced.addEventListener) reduced.addEventListener("change", animate);
+
+  async function enter() {
+    var app = window.Telegram && window.Telegram.WebApp;
+    if (!app) return;
+    try { app.ready(); app.expand(); } catch (_) {}
+    if (!app.initData) return;
+    var url = location.pathname.indexOf("/parser") === 0 ? "/parser/" : "/";
+    if (location.pathname.indexOf("/eval") === 0) history.replaceState(null, "", "/" + location.hash);
+    var r = await fetch(url, {headers: {"X-Init-Data": encodeURIComponent(app.initData)}, cache: "no-store"});
+    if (!r.ok) throw new Error("offline");
+    if (r.headers.get("X-CC-Preview") !== "1") {
+      if (r.headers.get("X-CC-Maintenance") !== "1") location.reload();
+      return;
+    }
+    // Берём только локальный шаблон от сервера. Telegram SDK уже загружен.
+    var page = new DOMParser().parseFromString(await r.text(), "text/html");
+    var scripts = Array.from(page.querySelectorAll("script"));
+    scripts.forEach(function (tag) { tag.remove(); });
+    document.removeEventListener("visibilitychange", animate);
+    if (reduced && reduced.removeEventListener) reduced.removeEventListener("change", animate);
+    if (!clip.paused) clip.pause();
+    document.documentElement.dataset.theme = page.documentElement.dataset.theme || "dark";
+    document.head.replaceChildren(...page.head.childNodes);
+    document.body.replaceChildren(...page.body.childNodes);
+    for (var tag of scripts) {
+      if (tag.src && new URL(tag.src).origin !== location.origin) continue;
+      var script = document.createElement("script");
+      if (tag.src) {
+        script.src = tag.src;
+        await new Promise(function (resolve, reject) {
+          script.onload = resolve; script.onerror = reject; document.body.appendChild(script);
+        });
+      } else {
+        script.textContent = tag.textContent;
+        document.body.appendChild(script);
+      }
+    }
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    enter().catch(function () {
+      var retry = document.querySelector("button[hidden]");
+      if (retry) retry.hidden = false;
+      else {
+        var link = document.createElement("a");
+        link.href = location.href; link.textContent = "Повторить загрузку";
+        link.style.cssText = "position:fixed;inset:40% 15% auto;text-align:center;z-index:99999;background:#222;color:white;padding:16px;border-radius:24px";
+        link.onclick = function () { location.reload(); };
+        document.body.appendChild(link);
+      }
+    });
+  }, {once:true});
+})();
+</script>
+</body>
+</html>

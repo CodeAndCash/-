@@ -43,7 +43,7 @@ def keyboard(*rows) -> InlineKeyboardMarkup | None:
 async def text(key: str, **values) -> str:
     custom = (await db.get_setting("texts", {}) or {}).get(key)
     raw = custom if custom else texts.TEXTS[key]["text"]
-    return texts.fill(raw, **values)
+    return texts.fill(raw.replace(", оценка твоих работ и чат", " и чат"), **values)
 
 
 def asset(name: str | None) -> Path | None:
@@ -116,6 +116,7 @@ async def tariffs() -> list[dict]:
             continue
         t = dict(TARIFF_DEFAULTS, **known.get(item["id"], {}))
         t.update(item)
+        t["features"] = [x for x in t.get("features") or [] if x not in ("Оценка твоих работ от команды", "Оценка работ")]
         if t["id"] == "mentor":
             t.setdefault("mentor", True)
             if t.get("title") == "С наставником":     # старое название — теперь «VIP Резидент»
@@ -128,7 +129,7 @@ async def compare_rows() -> list[dict]:
     saved = await db.get_setting("compare")
     rows = saved if isinstance(saved, list) and saved else texts.DEFAULT_COMPARE
     return [{"label": str(r.get("label", ""))[:80], "cells": dict(r.get("cells") or {}), "default": str(r.get("default", "+"))[:40]}
-            for r in rows if isinstance(r, dict) and r.get("label")]
+            for r in rows if isinstance(r, dict) and r.get("label") and r["label"] not in ("Оценка твоих работ от команды", "Оценка работ")]
 
 
 async def tariff(tid: str) -> dict | None:
@@ -377,7 +378,8 @@ async def grant_until(uid: int, tariff_id: str, until: int, notify: bool = True,
 async def after_grant(user: dict, tariff_id: str, notify: bool, eval_credits: int | None) -> dict:
     uid = user["id"]
     await sync_modules(user)
-    await add_eval_credits(user, config.EVAL_RESIDENT_CREDITS if eval_credits is None else eval_credits)
+    if config.EVALUATION_ENABLED:
+        await add_eval_credits(user, config.EVAL_RESIDENT_CREDITS if eval_credits is None else eval_credits)
     _members_cache["at"] = 0
     if notify:
         until = "Доступ навсегда." if user["access_forever"] else f"Доступ до {fmt_date(user['access_until'])}."

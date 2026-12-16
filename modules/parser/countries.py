@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import math
 import random
+
+from phonenumbers import SUPPORTED_REGIONS
 from pathlib import Path
 
 TITLES = {
@@ -23,6 +25,42 @@ TITLES = {
 }
 
 ORDER = ["RU", "UA", "BY", "KZ", "UZ", "KG", "AM", "AZ", "GE", "MD", "PL", "LT", "DE", "AE"]
+
+# Для стран без локальной сетки координат используется геокодер с кодом страны.
+_PRESETS = {
+    "IE": ("Ирландия", "Dublin|Cork|Galway|Limerick|Waterford|Drogheda|Dundalk|Swords|Bray|Navan|Kilkenny|Wexford|Sligo|Athlone|Ennis|Tralee|Carlow|Naas|Killarney|Letterkenny|Mullingar|Clonmel|Portlaoise|Malahide|Greystones|Cobh|Maynooth|Ballina|Westport|Kinsale"),
+    "GB": ("Великобритания", "London|Manchester|Birmingham|Liverpool|Glasgow|Edinburgh|Leeds|Bristol|Cardiff|Belfast|Oxford|Cambridge"),
+    "FR": ("Франция", "Paris|Lyon|Marseille|Toulouse|Nice|Bordeaux|Nantes|Strasbourg|Lille|Montpellier"),
+    "ES": ("Испания", "Madrid|Barcelona|Valencia|Sevilla|Málaga|Bilbao|Zaragoza|Alicante|Granada|Palma"),
+    "IT": ("Италия", "Roma|Milano|Napoli|Torino|Bologna|Firenze|Genova|Palermo|Venezia|Bari"),
+    "PT": ("Португалия", "Lisboa|Porto|Braga|Faro|Coimbra|Aveiro|Funchal|Sintra"),
+    "NL": ("Нидерланды", "Amsterdam|Rotterdam|Utrecht|Den Haag|Eindhoven|Groningen|Haarlem"),
+    "BE": ("Бельгия", "Brussels|Antwerpen|Gent|Brugge|Leuven|Liège"),
+    "CH": ("Швейцария", "Zürich|Genève|Bern|Basel|Lausanne|Lugano"),
+    "AT": ("Австрия", "Wien|Graz|Linz|Innsbruck|Salzburg"),
+    "CZ": ("Чехия", "Praha|Brno|Ostrava|Plzeň|Liberec"),
+    "NO": ("Норвегия", "Oslo|Bergen|Trondheim|Stavanger"),
+    "SE": ("Швеция", "Stockholm|Göteborg|Malmö|Uppsala"),
+    "DK": ("Дания", "København|Aarhus|Odense|Aalborg"),
+    "FI": ("Финляндия", "Helsinki|Tampere|Turku|Espoo"),
+    "EE": ("Эстония", "Tallinn|Tartu|Narva|Pärnu"),
+    "LV": ("Латвия", "Rīga|Jūrmala|Daugavpils|Liepāja"),
+    "GR": ("Греция", "Athens|Thessaloniki|Patras|Heraklion"),
+    "RO": ("Румыния", "București|Cluj-Napoca|Iași|Timișoara"),
+    "HU": ("Венгрия", "Budapest|Debrecen|Szeged|Pécs"),
+    "BG": ("Болгария", "София|Пловдив|Варна|Бургас"),
+    "HR": ("Хорватия", "Zagreb|Split|Dubrovnik|Rijeka"),
+    "CY": ("Кипр", "Nicosia|Limassol|Larnaca|Paphos"),
+    "RS": ("Сербия", "Београд|Нови Сад|Ниш"),
+    "TR": ("Турция", "İstanbul|Ankara|İzmir|Antalya|Bursa"),
+    "US": ("США", "New York|Chicago|Los Angeles|Miami|Boston|Seattle|Dallas|Austin|San Francisco|Denver"),
+    "CA": ("Канада", "Toronto|Montréal|Calgary|Vancouver|Ottawa|Edmonton"),
+    "AU": ("Австралия", "Sydney|Melbourne|Brisbane|Adelaide|Perth"),
+    "NZ": ("Новая Зеландия", "Auckland|Wellington|Christchurch"),
+}
+TITLES.update({code: values[0] for code, values in _PRESETS.items()})
+ORDER.extend(_PRESETS)
+ORDER.extend(sorted(SUPPORTED_REGIONS.difference(ORDER)))
 
 # Сколько городов максимум обходить за один поиск без указанного города.
 MAX_CITIES_PER_SEARCH = 4
@@ -77,7 +115,8 @@ _ALIASES = {
 }
 
 COUNTRIES: dict[str, dict] = {
-    code: {"title": TITLES[code], "cities": [item["name"] for item in _CITIES.get(code, [])]}
+    code: {"title": TITLES.get(code, code), "cities": ([item["name"] for item in _CITIES.get(code, [])]
+          or (_PRESETS[code][1].split("|") if code in _PRESETS else []))}
     for code in ORDER
 }
 

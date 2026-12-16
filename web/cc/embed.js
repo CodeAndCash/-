@@ -21,7 +21,7 @@
     location.href = "/#" + hash;
   };
   document.documentElement.dataset.theme = window.ccTheme();
-  document.addEventListener("DOMContentLoaded", function () {
+  function setupNavigation() {
     var brand = document.querySelector("header .brand");
     if (brand) {
       var title = brand.textContent.trim();
@@ -33,5 +33,7 @@
     }
     var tg = window.Telegram && window.Telegram.WebApp;
     try { tg.BackButton.show(); tg.BackButton.onClick(home); } catch (e) {}
-  });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", setupNavigation);
+  else setupNavigation();
 })();

@@ -405,15 +405,15 @@ def _findings(lead: dict) -> list[str]:
     if site not in ("none", "broken", "weak", "ok"):
         return found  # сайт не проверялся — не придумываем находки
     if site == "none":
-        found.append("своего сайта нет")
+        found.append("в карточках не указан собственный сайт")
     elif site == "broken":
         found.append("сайт не открывается" + (f" ({lead['reasons'][0]})" if lead.get("reasons") else ""))
     elif site == "weak":
         found.extend((lead.get("reasons") or [])[:3])
     if not info.get("tg_bot"):
-        found.append("Telegram-бота нет")
+        found.append("ссылка на Telegram-бота не найдена")
     if site in ("weak", "ok") and not info.get("booking"):
-        found.append("онлайн-записи нет")
+        found.append("не нашли ссылку на запись")
     return found
 
 
@@ -456,33 +456,19 @@ def template_for_lead(lead: dict, kind: str = "first", variant: int = 0) -> str:
     findings = _findings(lead)
     name = lead.get("name") or "[Название]"
     if kind == "first":
-        site = lead.get("site")
-        hook = {
-            "none": "и не увидел своего сайта",
-            "broken": "и заметил, что ваш сайт сейчас не открывается",
-            "weak": "и посмотрел ваш сайт: " + ", ".join((lead.get("reasons") or [])[:2]),
-            "ok": "— сайт у вас есть, но записаться через Telegram нельзя",
-        }.get(site, "")
-        offer = values["bot_offer"] if site == "ok" else values["site_offer"]
-        if site not in ("none", "broken", "weak", "ok"):
-            # Сайт не проверялся — ничего не утверждаем, просто предлагаем.
-            hooks = [
-                "Нашёл «{name}» на карте и хотел предложить: {offer}.",
-                "Увидел «{name}» на карте. Могу сделать для вас: {offer}.",
-                "Нашёл ваш бизнес «{name}» на картах. Предлагаю: {offer}.",
-                "Наткнулся на «{name}» на карте и подумал, что вам может пригодиться: {offer}.",
-            ]
-            bot = values["bot_offer"].split(": ", 1)
-            offer = values["site_offer"] + ", а также Telegram-бот" + (f" ({bot[1]})" if len(bot) == 2 else "")
-            body = hooks[variant % len(hooks)].format(name=name, offer=offer)
-        else:
-            body = f"Нашёл «{name}» на карте {hook}.\nМогу сделать: {offer}."
-        return (
-            GREETINGS[variant % len(GREETINGS)] + " "
-            + INTROS[variant % len(INTROS)].format(**values) + "\n"
-            + body + "\n"
-            + CLOSINGS[variant % len(CLOSINGS)]
-        )
+        bot = lead.get("need") == "bot"
+        offer = values["bot_offer" if bot else "site_offer"]
+        opening = ["Здравствуйте!", "Добрый день!", "Приветствую!"][variant % 3]
+        ending = ["Могу прислать короткий пример?", "Показать, как это может выглядеть?",
+                  "Подскажите, кому удобнее показать идею?"][variant % 3]
+        russian = f"{opening} Нашёл на карте «{name}». У меня есть идея для вас — {offer}. {ending}"
+        if lead.get("country") in ("IE", "GB", "US", "AU", "NZ", "CA"):
+            product = "a Telegram bot" if bot else "a mobile-friendly page"
+            ask = ["May I send a short example?", "Would a quick mock-up be useful?",
+                   "Who would be the right person to ask?"][variant % 3]
+            return (f"Hi! I came across {name} and have an idea for {product} "
+                    f"that could help customers send enquiries. {ask}\n\nВариант по-русски\n" + russian)
+        return russian
     text = _TEMPLATES.get(kind, _TEMPLATES["first"]).format(**values).replace("[Название]", name)
     text = text.replace(
         "[что нашли: нет сайта / сайт не открывается / нет онлайн-записи]",
@@ -493,7 +479,11 @@ def template_for_lead(lead: dict, kind: str = "first", variant: int = 0) -> str:
 
 
 # Язык, на котором бизнесу удобнее читать сообщение. В странах СНГ — русский.
-LOCAL_LANGUAGE = {"PL": "польском", "DE": "немецком", "LT": "литовском", "AE": "английском"}
+LOCAL_LANGUAGE = {
+    **dict.fromkeys(("IE", "GB", "US", "AU", "NZ", "CA"), "английском"),
+    "FR": "французском", "ES": "испанском", "IT": "итальянском", "PT": "португальском",
+    "NL": "нидерландском", "AT": "немецком", "CZ": "чешском", "SE": "шведском",
+    "PL": "польском", "DE": "немецком", "LT": "литовском", "AE": "английском"}
 
 
 def language_note(country: str) -> str:
@@ -517,10 +507,11 @@ def lead_prompt(lead: dict, kind: str, variant: int = 0) -> str:
         f"Ниша: {info.get('niche') or lead.get('niche') or 'не указана'}",
         f"Город: {lead.get('city')}",
         "Сайт: " + {
-            "none": "нет", "broken": "есть, но не открывается", "weak": "есть, слабый",
+            "none": "не указан на карте, наличие уточни у владельца", "broken": "есть, но не открывается", "weak": "есть, слабый",
             "ok": "есть, нормальный",
         }.get(lead.get("site"), "не проверялся — не утверждай, есть он или нет"),
         "Что найдено: " + ("; ".join(_findings(lead)) or "нет данных"),
+        "Предложение: " + ("только Telegram-бот" if lead.get("need") == "bot" else "сайт или улучшение страницы"),
         "Каналы связи: " + (", ".join(channels) or "нет данных"),
     ]
     if info.get("rating") and info.get("reviews"):
@@ -529,7 +520,7 @@ def lead_prompt(lead: dict, kind: str, variant: int = 0) -> str:
         f"Напиши {KINDS.get(kind, KINDS['first']).lower()} для продажи услуг: разработка сайта "
         "и/или Telegram-бота для этого бизнеса.\n" + "\n".join(facts) + "\n\n"
         + language_note(lead.get("country", "")) +
-        "Требования: вежливо и по-человечески, без канцелярита и без эмодзи; "
+        "Требования: вежливо и по-человечески, без канцелярита и без эмодзи. Не утверждай, что у бизнеса нет сайта или бота. Не обещай рост продаж.  "
         "используй только факты выше и ничего не придумывай (никаких цифр, отзывов, имён, "
         "обещаний результата); вместо имени отправителя пиши [Ваше имя]; "
         + ("формат — реплики для телефонного разговора с вариантом ответа на отказ; " if kind == "call" else "")

@@ -1,0 +1,165 @@
+{
+  "source": "https://stac.overturemaps.org/2026-11-18.0/places/place/collection.json",
+  "regions": [
+    {
+      "box": [
+        -179.99806213378906,
+        -84.9901123046875,
+        -74.86652374267578,
+        28.45256233215332
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00000-047b6c4a-e1ce-54ab-895f-b2ed88289785-c000.zstd.parquet",
+      "length": 743049502
+    },
+    {
+      "box": [
+        -120.6488037109375,
+        28.452560424804688,
+        -76.39349365234375,
+        34.78193283081055
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00001-43e455e5-5fd3-50ee-8b56-2de40da4223e-c000.zstd.parquet",
+      "length": 823024945
+    },
+    {
+      "box": [
+        -179.81707763671875,
+        34.78193664550781,
+        -87.87828826904297,
+        81.75200653076172
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00002-5783d80c-d44a-5845-9057-3a39013540b0-c000.zstd.parquet",
+      "length": 836166912
+    },
+    {
+      "box": [
+        -87.8782958984375,
+        34.78193664550781,
+        -74.86652374267578,
+        82.78334045410156
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00003-819c3e38-54b8-53cb-b676-a831881a66e9-c000.zstd.parquet",
+      "length": 833178434
+    },
+    {
+      "box": [
+        -74.86402130126953,
+        -84.92832946777344,
+        4.5,
+        -19.00931167602539
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00004-cd979973-cf92-5383-bf70-42e3e01e8386-c000.zstd.parquet",
+      "length": 750222470
+    },
+    {
+      "box": [
+        -74.86653137207031,
+        -19.00931167602539,
+        4.500575542449951,
+        40.75749969482422
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00005-e25dbd2b-28db-5594-82f8-cca5c9f74641-c000.zstd.parquet",
+      "length": 738094350
+    },
+    {
+      "box": [
+        -74.86653137207031,
+        40.75749588012695,
+        -1.2681639194488525,
+        83.57147979736328
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00006-3cb3a8eb-4879-578b-acd8-c6daeb22f062-c000.zstd.parquet",
+      "length": 771529616
+    },
+    {
+      "box": [
+        -1.2681634426116943,
+        40.75749588012695,
+        4.500739097595215,
+        60.85527420043945
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00007-fa22485f-2128-52ce-bbc1-4c0106410c3c-c000.zstd.parquet",
+      "length": 721944932
+    },
+    {
+      "box": [
+        4.500833034515381,
+        -84.54301452636719,
+        35.31938552856445,
+        42.55970001220703
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00008-3972a0db-2f93-5266-8a35-71ba7252d5e3-c000.zstd.parquet",
+      "length": 725737001
+    },
+    {
+      "box": [
+        4.50075626373291,
+        42.559696197509766,
+        35.3193473815918,
+        47.74524688720703
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00009-aeaae0a1-8377-5edc-acf8-99bee1862774-c000.zstd.parquet",
+      "length": 712602894
+    },
+    {
+      "box": [
+        4.500741481781006,
+        47.745243072509766,
+        35.31853103637695,
+        51.481163024902344
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00010-0439ea08-9f2d-5b61-ae2f-e0f8412fb14d-c000.zstd.parquet",
+      "length": 720996856
+    },
+    {
+      "box": [
+        4.500739097595215,
+        51.48115921020508,
+        35.31865310668945,
+        80.50548553466797
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00011-a367499a-1f46-52c6-bdd1-3e821151632b-c000.zstd.parquet",
+      "length": 715502862
+    },
+    {
+      "box": [
+        35.319419860839844,
+        -84.9798812866211,
+        106.10625457763672,
+        18.93691062927246
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00012-70fa83f2-eb35-577f-aac3-b8fa98a46297-c000.zstd.parquet",
+      "length": 732082173
+    },
+    {
+      "box": [
+        106.10624694824219,
+        -84.88636779785156,
+        179.9976043701172,
+        18.9329833984375
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00013-cd15f818-fe8e-59f7-97e0-52b5e8f6d887-c000.zstd.parquet",
+      "length": 729011761
+    },
+    {
+      "box": [
+        35.31938934326172,
+        18.93691062927246,
+        97.50901794433594,
+        81.84305572509766
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00014-7dfad6f5-bf36-5e3f-b949-220c653f97d4-c000.zstd.parquet",
+      "length": 747530276
+    },
+    {
+      "box": [
+        97.5094985961914,
+        18.936933517456055,
+        179.95555114746094,
+        80.64704132080078
+      ],
+      "url": "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2026-11-18.0/theme=places/type=place/part-00015-39b8878f-42bd-52b0-9ed0-a63bccd882b7-c000.zstd.parquet",
+      "length": 744958748
+    }
+  ]
+}

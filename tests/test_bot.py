@@ -54,7 +54,7 @@ def run_with(session, coro_factory):
         bot.session = old
 
 
-def test_start_fallback_and_eval_dialog():
+def test_start_fallback_and_retired_dialog():
     from cc import db
     from cc.bot import build_dispatcher
     from modules.evaluation import bot as eval_bot
@@ -80,8 +80,8 @@ def test_start_fallback_and_eval_dialog():
     fallback = [c for c in session.calls if isinstance(c, SendMessage) and "Бот только открывает приложение" in c.text][0]
     texts = [b.text for row in fallback.reply_markup.inline_keyboard for b in row]
     assert texts == ["Открыть C&C", "Поддержка"]
-    # ответ по заявке ушёл в модуль оценок, а не в общий ответ
-    assert any(isinstance(c, SendMessage) and "Передал команде" in c.text for c in session.calls)
+    assert "оценка твоих работ" not in welcome.caption
+    assert not any(isinstance(c, SendMessage) and "Передал команде" in c.text for c in session.calls)
     assert "chat_member" in dp.resolve_used_update_types()
 
 

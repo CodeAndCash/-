@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import access, ai_review, config, content, db, payments, texts
+from . import maintenance
 from .auth import verify_init_data
 from .tg import bot
 
@@ -58,8 +59,14 @@ app = FastAPI(title="C&C Family", docs_url=None, redoc_url=None, openapi_url=Non
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
+    path = request.scope["path"]
+    if config.PREVIEW_USER:
+        if not config.EVALUATION_ENABLED and re.match(r"^/(?:eval/api|api/eval|api/admin/works)(?:/|$)", path):
+            return JSONResponse({"detail": "Раздел закрыт."}, status_code=404)
+        return await maintenance.preview(request, call_next)
+    if not config.EVALUATION_ENABLED and re.match(r"^/(?:eval|api/eval|api/admin/works)(?:/|$)", path):
+        return JSONResponse({"detail": "Раздел закрыт."}, status_code=404)
     response = await call_next(request)
-    path = request.url.path
     if path.startswith("/api/") or "/api/" in path:
         response.headers["Cache-Control"] = "no-store, private"
     elif path == "/" or path.endswith((".html", "/")):
@@ -85,6 +92,8 @@ async def current_user(init_data: str | None) -> dict:
     if user.get("banned") and not is_admin(user):
         raise HTTPException(403, {"code": "banned", "message": "Доступ закрыт. Если это ошибка, напиши в поддержку.",
                                   "support": config.SUPPORT_USERNAME})
+    if maintenance.matches(tg_user["id"], tg_user.get("username")):
+        user["_preview"] = True
     return user
 
 
@@ -138,15 +147,18 @@ async def module_counts() -> dict:
 @app.get("/api/bootstrap")
 async def bootstrap(x_init_data: str | None = InitData):
     user = await current_user(x_init_data)
-    if config.GROUP_ID and not db.has_paid_access(user):
+    if config.GROUP_ID and not user.get("_preview") and not db.has_paid_access(user):
         try:
             user = await asyncio.wait_for(access.refresh_group(user), timeout=3)
         except asyncio.TimeoutError:
             pass
     await db.log_event(user["id"], "open")
     gate = None
-    if not await access.channel_ok(user):
+    if not user.get("_preview") and not await access.channel_ok(user):
         gate = {"link": config.CHANNEL_LINK, "name": config.CHANNEL_NAME}
+    from modules.parser import db as parser_db
+    parser_user = {} if db.is_resident(user) else (await parser_db.get_user(user["id"]) or {})
+    parser_access = db.is_resident(user) or (parser_db.is_member(parser_user) and not parser_user.get("banned"))
     lessons = await content.listing("lesson", user)
     reviews = [{"name": r["title"], "role": r["subtitle"], "text": r["body"]}
                for r in await db.list_content("review")]
@@ -155,7 +167,7 @@ async def bootstrap(x_init_data: str | None = InitData):
             "id": user["id"], "name": user.get("first_name") or user.get("username") or "друг",
             "last_name": user.get("last_name") or "", "username": user.get("username") or "",
             "photo": user.get("photo_url") or "", "notify": bool(user.get("notify")), "theme": user.get("theme") or "",
-            "lang": user.get("lang") or "", "access": access_info(user),
+            "lang": user.get("lang") or "", "access": access_info(user), "parser_access": parser_access,
         },
         "gate": gate,
         "compare": await access.compare_rows(),
@@ -366,6 +378,8 @@ async def check_xrocket(payment_list: list[dict]) -> int:
 async def access_check(x_init_data: str | None = InitData):
     """«Я уже оплатил / Проверить доступ»: сверяем крипту и участие в закрытой группе."""
     user = await current_user(x_init_data)
+    if user.get("_preview"):
+        return {"access": access_info(user), "message": "Тестовый доступ открыт."}
     mine = [p for p in await db.pending_payments("crypto", newer_than=int(time.time()) - 86400)
             if p["user_id"] == user["id"]]
     try:
@@ -865,7 +879,8 @@ async def admin_compare_save(body: list[CompareRow], x_init_data: str | None = I
 async def admin_content(kind: str = "", x_init_data: str | None = InitData):
     await admin_user(x_init_data)
     items = await db.list_content(kind or None, published_only=False)
-    return {"items": [dict(i, media=content.media(i)) for i in items]}
+    opened = content.guest_ids(items)
+    return {"items": [dict(i, guest=i["id"] in opened, media=content.media(i)) for i in items]}
 
 
 class ContentBody(BaseModel):
@@ -930,24 +945,28 @@ async def admin_content_delete(cid: int, x_init_data: str | None = InitData):
     return {"ok": True}
 
 
+async def send_post(uid: int, body: str, image: bytes | None, markup, photo_id: str | None = None):
+    """Единый формат и для пробы, и для всех адресатов."""
+    if image is not None:
+        fits = texts.plain_len(body) <= 1024
+        msg = await bot.send_photo(uid, photo_id or BufferedInputFile(image, filename="post.jpg"),
+                                   caption=body if fits and body else None, reply_markup=markup if fits else None)
+        if msg.photo:
+            photo_id = msg.photo[-1].file_id
+        if fits:
+            return photo_id
+    await bot.send_message(uid, body, reply_markup=markup, disable_web_page_preview=True)
+    return photo_id
+
+
 async def broadcast(admin_id: int, ids: list[int], body: str, image: bytes | None, button: str = "",
                     path: str = "") -> None:
     sent = 0
     photo_id = None
     markup = access.keyboard([access.app_button(button, path)]) if button else None
-    fits = image is not None and texts.plain_len(body) <= 1024
     for index, uid in enumerate(ids):
         try:
-            if image is not None:
-                msg = await bot.send_photo(uid, photo_id or BufferedInputFile(image, filename="post.jpg"),
-                                           caption=body if fits and body else None,
-                                           reply_markup=markup if fits or not body else None)
-                if msg.photo:
-                    photo_id = msg.photo[-1].file_id
-                if body and not fits:
-                    await bot.send_message(uid, body, reply_markup=markup)
-            else:
-                await bot.send_message(uid, body, reply_markup=markup, disable_web_page_preview=True)
+            photo_id = await send_post(uid, body, image, markup, photo_id)
             sent += 1
         except TelegramAPIError as exc:
             if "blocked" in str(exc).lower() or "deactivated" in str(exc).lower():
@@ -971,7 +990,7 @@ async def admin_content_notify(cid: int, x_init_data: str | None = InitData):
 
 
 class BroadcastBody(BaseModel):
-    text: str = Field(default="", max_length=4096)
+    text: str = Field(default="", max_length=65536)
     image: str = Field(default="", max_length=12_000_000)
     audience: str = Field(default="all", pattern=r"^(all|residents|guests|notify)$")
     button: bool = True
@@ -990,13 +1009,32 @@ def decode_image(data: str) -> bytes | None:
     return image
 
 
-@app.post("/api/admin/broadcast")
-async def admin_broadcast(body: BroadcastBody, x_init_data: str | None = InitData):
-    admin = await admin_user(x_init_data)
-    message = texts.telegram_html(body.text)
+def prepare_post(body: BroadcastBody) -> tuple[str, bytes | None]:
+    message = texts.post_html(body.text)
+    if texts.plain_len(message) > 4096:
+        raise HTTPException(422, "В сообщении больше 4096 символов.")
     image = decode_image(body.image)
     if not message and not image:
         raise HTTPException(422, "Добавь текст или картинку.")
+    return message, image
+
+
+@app.post("/api/admin/broadcast/test")
+async def admin_broadcast_test(body: BroadcastBody, x_init_data: str | None = InitData):
+    admin = await admin_user(x_init_data)
+    message, image = prepare_post(body)
+    markup = access.keyboard([access.app_button("Открыть C&C")]) if body.button else None
+    try:
+        await send_post(admin["id"], message, image, markup)
+    except TelegramAPIError as exc:
+        raise HTTPException(502, "Telegram не принял сообщение. Проверь текст, фото и доступ к боту.") from exc
+    return {"ok": True, "message": "Отправлено только тебе в чат с ботом."}
+
+
+@app.post("/api/admin/broadcast")
+async def admin_broadcast(body: BroadcastBody, x_init_data: str | None = InitData):
+    admin = await admin_user(x_init_data)
+    message, image = prepare_post(body)
     ids = await db.audience(body.audience)
     spawn(broadcast(admin["id"], ids, message, image, "Открыть C&C" if body.button else ""))
     return {"ok": True, "message": f"Рассылка запущена: {len(ids)} человек. Итог придёт в чат с ботом."}
