@@ -318,6 +318,7 @@ function loadMe() {
   return api("/api/me").then(function (me) {
     S.viewAs = me.view_as || "";
     S.rasterKey = me.raster_key || "";
+    S.runningSearch = me.running_search || null;
     S.name = me.name || "";
     S.username = me.username || "";
     S.admin = Boolean(me.is_admin);
@@ -415,7 +416,7 @@ function plural(n, one, few, many) {
 
 function queryNote() {
   return [S.city || currentCountry().title, {none:"без сайта",bot:"без бота",weak:"слабый сайт"}[S.flt],
-    S.onlyPhone && "телефон", S.onlySocial && "соцсеть"].filter(Boolean).join(" · ");
+    S.onlyPhone && "телефон", S.onlySocial ? "подтверждённая соцсеть" : S.withProfile && "профиль из каталога"].filter(Boolean).join(" · ");
 }
 
 function searchCover() {
@@ -472,6 +473,26 @@ function verificationNote(strict) {
   return strict ? "Покажем только совпадения из нескольких каталогов. В небольших городах их может не быть." :
     "Сначала сверяем несколько каталогов. Если совпадений мало, добавим карточки из одного с пометкой для проверки.";
 }
+function contactOptions() {
+  var selected = S.onlySocial ? "open" : S.withProfile ? "listed" : "any";
+  var modes = [
+    ["any","Все контакты","В приоритете компании с соцсетями. Также покажем тех, с кем можно связаться по телефону или почте."],
+    ["listed","С профилем","Только компании со ссылкой на профиль. Если соцсеть требует входа, отметим ссылку для ручной проверки."],
+    ["open","Проверенные","Только компании, чей профиль удалось открыть. Из-за ограничений соцсетей таких совпадений бывает мало."]
+  ];
+  return '<div class="contact-choice"><h3>Контакты</h3><div class="profile-tabs" role="group" aria-label="Доступность соцсетей">'+
+    modes.map(function(m){return '<button data-act="profiles" data-v="'+m[0]+'" aria-pressed="'+(m[0]===selected)+'">'+m[1]+'</button>';}).join("")+
+    '</div><p class="count-tip" id="social-tip">'+modes.find(function(m){return m[0]===selected;})[2]+'</p>'+
+    '<label class="must-phone"><input type="checkbox" id="need-phone"'+(S.onlyPhone?" checked":"")+'>Обязательно с телефоном</label></div>';
+}
+function retryFilter() {
+  var type = S.onlySocial ? "listed" : S.withProfile ? "any" : "";
+  var label = S.onlySocial ? "Показать настройки с профилем" : "Показать все способы связи";
+  if (S.multiOnly && S.flt==="none" && /источник|каталог/.test(S.emptyNote||"")) {
+    return '<button class="retry-filter" data-act="relax">Снять ограничение по каталогам</button>';
+  }
+  return type ? '<button class="retry-filter" data-act="profiles" data-v="'+type+'">'+label+'</button>' : "";
+}
 function vSearch() {
   var rest = remaining();
   var options = countOptions(rest);
@@ -479,10 +500,10 @@ function vSearch() {
   var country = currentCountry();
   return '<section class="screen prospect-search">' + searchCover() +
     (S.noResults ? '<p class="empty-advice" role="status">Новых компаний не нашлось. ' +
-      (S.emptyNote ? esc(S.emptyNote) : S.onlySocial ? 'Снимите флажок «С открытой соцсетью». Некоторые профили требуют входа.' :
-       S.onlyPhone ? 'Снимите флажок «С телефоном», чтобы увидеть компании с другими контактами.' :
+      (S.emptyNote ? esc(S.emptyNote) : S.onlySocial ? 'Выберите «С профилем». Для части соцсетей нужен вход.' :
+       S.onlyPhone ? 'Снимите флажок «Обязательно с телефоном», чтобы увидеть компании с другими контактами.' :
        S.flt==="none" && S.multiOnly ? 'Попробуйте отключить строгую сверку по двум каталогам.' :
-       'Попробуйте соседний город или другую нишу.' ) + '</p>' : '') +
+       'Попробуйте соседний город или другую нишу.' ) + retryFilter() + '</p>' : '') +
     '<div class="geo-fields"><div><h3>Страна</h3>' + pickBtn("country",country.title,"Страна") +
     '</div><div><h3>Город</h3>' + pickBtn("city",S.city || (country.cities.length ? "Все крупные города" : "Введите город"),"Город") +
     '</div><div class="niche-control"><h3>Ниша</h3>' + pickBtn("niche", nicheTitle(S.niche) || "Выберите нишу", "Ниша") + '</div></div>' +
@@ -494,9 +515,7 @@ function vSearch() {
     (S.flt==="none" ? '<div class="verify-option"><label><input id="multi-only" type="checkbox"'+
       (S.multiOnly?" checked":"") + '>Только два источника и больше</label>' +
       '<p id="single-help">' + verificationNote(S.multiOnly) + '</p></div>' : "") +
-    '<div class="contact-flags"><label><input type="checkbox" id="need-phone"' + (S.onlyPhone ? " checked" : "") + '>С телефоном</label>' +
-    '<label><input type="checkbox" id="need-social"' + (S.onlySocial ? " checked" : "") + '>С открытой соцсетью</label></div>' +
-    '<p class="count-tip" id="social-tip"' + (S.onlySocial ? "" : " hidden") + '>Оставим только те профили, которые открылись при проверке. Сверьте название и адрес перед отправкой.</p>' +
+    contactOptions() +
     resultSwitch(true) +
     '<div class="batch"><h3>Сколько компаний</h3><div class="seg">' +
     (options.length
@@ -609,19 +628,19 @@ function doneText(found, total) {
   return "Нашлось " + found + " из " + total + ": по этому фильтру найдено меньше компаний. Попробуйте другой город или нишу.";
 }
 
-function go() {
+function go(resume) {
   if (S.loading) return;
-  var count = Number(S.count);
-  if (!count || count > remaining()) {
+  var count = Number(resume ? resume.count : S.count);
+  if (!resume && (!count || count > remaining())) {
     toast(isTrial() ? "Пробный доступ закончился." : "Доступно лидов на сегодня: " + remaining() + ".");
     return;
   }
-  if (S.niche === CUSTOM_NICHE && !S.custom.trim()) {
+  if (!resume && S.niche === CUSTOM_NICHE && !S.custom.trim()) {
     toast("Введите слово для своей ниши.");
     return;
   }
 
-  if (!S.city && !currentCountry().cities.length) { openPicker("city"); return; }
+  if (!resume && !S.city && !currentCountry().cities.length) { openPicker("city"); return; }
   var requestNumber = ++S.requestSeq;
   var payload = {
     country: S.country,
@@ -631,6 +650,7 @@ function go() {
     flt: S.flt,
     require_phone: !!S.onlyPhone,
     require_social: !!S.onlySocial,
+    require_profile: !!(S.withProfile || S.onlySocial),
     include_single: !S.multiOnly,
     count: count
   };
@@ -657,8 +677,12 @@ function go() {
     if (message) toast(message);
   }
 
-  api("/api/search", { method: "POST", body: JSON.stringify(payload) })
-    .then(function (result) {
+  var launched = resume ? Promise.resolve(resume) : api("/api/search", {method:"POST",body:JSON.stringify(payload)});
+  launched.then(function (result) {
+      try {
+        if(resume) S.searchView=sessionStorage.getItem("cc_map_job")===result.job_id?"map":"list";
+        else sessionStorage.setItem("cc_map_job",S.searchView==="map"?result.job_id:"");
+      } catch(_) {}
       S.progress.total = Number(result.count) || count;
       var misses = 0;
       function poll() {
@@ -672,9 +696,11 @@ function go() {
           if (job.status === "done") {
             var found = Number(job.found) || 0;
             S.trialOffer = job.trial_over || null;
-            var ready = Promise.all([loadMe(), loadLeads(), loadStats()]);
+            var ready = Promise.all([loadMe().catch(function(){}), loadStats().catch(function(){}),
+              loadLeads().catch(function(){return loadLeads();})]).then(function(){return null;},function(error){return error;});
             S.onFinish = function () {
-              ready.then(function () {
+              ready.then(function (failure) {
+                if(failure){stop("Результат сохранён. Откройте «Клиенты» после восстановления связи.");return;}
                 S.clientQuery = "";
                 S.visibleLeads = clientPage;
                 S.searchId = found ? result.job_id : "";
@@ -682,7 +708,7 @@ function go() {
                 S.noResults = !found;
                 S.emptyNote = job.note || "";
                 if (found) S.leadView = S.searchView || "list";
-                stop(doneText(found, Number(job.total) || count), found ? "leads" : "search");
+                stop(found ? doneText(found, Number(job.total) || count) : "", found ? "leads" : "search");
                 if (S.trialOffer) showTrialOffer(S.trialOffer);
               }).catch(function (error) { stop(error.message); });
             };
@@ -709,6 +735,13 @@ function go() {
       poll();
     })
     .catch(function (error) {
+      if(error.status===409 && !resume) {
+        loadMe().then(function(){
+          if(S.runningSearch) {stopLoadingLoop();S.loading=false;go(S.runningSearch);}
+          else stop("Поиск завершился. Проверьте раздел «Клиенты».", "leads");
+        }).catch(function(){stop(error.message);});
+        return;
+      }
       if (error.detail && error.detail.code === "trial_over") {
         stop("");
         loadMe().then(function () { render(); showTrialOffer(error.detail); });
@@ -772,7 +805,8 @@ function channels(lead) {
   var c = lead.c || {}, states = lead.info.link_states || {};
   var items = [];
   function add(key, title, url) {
-    var status = states[key] === "open" ? "Страница открылась" : "Проверьте контакт";
+    var status = states[key] === "open" ? "Профиль открылся" :
+      states[key] === "unknown" ? "Проверить вручную" : "Из каталога";
     items.push('<a class="channel" ' + (key === "email" ? "" : "data-ext ") +
       'href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"><b>' + title +
       ' ↗</b><small>' + status + '</small></a>');
@@ -920,7 +954,9 @@ function leadCard(lead, index) {
     (open && phones.length > 1 ? '<div class="ph-list">' + phones.slice(1).map(function (phone) { return telLink(phone, "tel alt"); }).join("") + "</div>" : "") +
     leadGuide(lead) +
     '<div class="acts">' +
-    (map ? '<a class="btn main" data-ext href="' + esc(map) + '" target="_blank" rel="noopener">' + ic("pin") + "Карта</a>" : "") +
+    (window.ClientMap && ClientMap.point(lead) && S.leadView!=="map" ?
+      '<button class="btn main" data-act="locate-lead" data-id="'+lead.id+'">'+ic("pin")+'На карте</button>' :
+    map ? '<a class="btn main" data-ext href="' + esc(map) + '" target="_blank" rel="noopener">' + ic("pin") + "Карта</a>" : "") +
     '<button class="btn" data-act="leadscript" data-id="' + encodeURIComponent(lead.id) + '">' + ic("spark") + "Сообщение</button></div>" +
     '<div class="st">' + ["written", "replied", "rejected", "client"].map(function (key) {
       return '<button class="' + (status === key ? "on" : "") +
@@ -930,6 +966,11 @@ function leadCard(lead, index) {
 }
 
 var clientPage = 16;
+function leadSocialRank(lead) {
+  var keys=["tg","vk","vkg","ig","fb","tt","li"];
+  if(keys.some(function(k){return lead.c[k] && (lead.info.link_states||{})[k]==="open";}))return 0;
+  return keys.some(function(k){return lead.c[k];}) ? 1 : 2;
+}
 function filteredLeads() {
   var query = normalizeSearch(S.clientQuery || "");
   var digits = query.replace(/\D/g,"");
@@ -945,9 +986,21 @@ function filteredLeads() {
   });
   if(S.filter==="latest") rows.sort(function(a,b){
     return Number(!!a.info.manual_check)-Number(!!b.info.manual_check) ||
-      (b.info.listing_count||0)-(a.info.listing_count||0) || b.hot-a.hot;
+      (b.info.listing_count||0)-(a.info.listing_count||0) || leadSocialRank(a)-leadSocialRank(b) || b.hot-a.hot;
   });
   return rows;
+}
+function resultFacts(rows) {
+  var listed=0, verified=0, mapped=0;
+  rows.forEach(function(row){
+    var score=leadSocialRank(row);
+    if(score<2)listed++;
+    if(score===0)verified++;
+    if(window.ClientMap && ClientMap.point(row))mapped++;
+  });
+  return [["С соцсетями",listed],["Открылись",verified],["На карте",mapped]].map(function(item){
+    return '<span><b>'+item[1]+'</b>'+item[0]+'</span>';
+  }).join("");
 }
 function clientCount(rows) {
   return !S.clientQuery && S.filter === "all" && S.stats.found != null ? S.stats.found : rows.length;
@@ -967,6 +1020,7 @@ function clientCards(rows) {
 function updateClients() {
   var rows = filteredLeads();
   $("#client-count").textContent = String(clientCount(rows));
+  if($("#result-facts"))$("#result-facts").innerHTML=resultFacts(rows);
   if(window.ClientMap) ClientMap.destroy();
   $("#client-results").innerHTML = clientCards(rows);
   mountMap(rows);
@@ -982,6 +1036,7 @@ function vLeads() {
   return '<section class="screen"><div class="top"><h2>Клиенты <small id="client-count" aria-live="polite">' +
     esc(clientCount(filtered)) + '</small></h2><button class="icon-btn" data-act="export" aria-label="Скачать Excel">' +
     ic("download") + "</button></div>" +
+    (leads.length ? '<div id="result-facts" aria-label="По показанным компаниям">'+resultFacts(filtered)+'</div>' : "") +
     (leads.length && window.ClientMap ? resultSwitch(false) : "") +
     (leads.length ? '<input type="search" id="client-query" placeholder="Компания, город или телефон" aria-label="Поиск по клиентам" value="' + esc(S.clientQuery || "") + '">' : '') +
     hstrip("filters", (S.searchId ? [["latest", "Последний поиск"]].concat(FILTERS) : FILTERS).map(function (item) {
@@ -1235,7 +1290,7 @@ function vFaq() {
   ];
   var keys = [
     ["Что означает «Без сайта»?", "В доступных источниках нет ссылки на собственный сайт компании. Страница в соцсети останется в контактах. Проверьте поисковую выдачу перед обращением."],
-    ["Почему мало результатов?", "Поиск пропускает уже выданные компании. Выберите соседний город или снимите флажок «С открытой соцсетью». Многие профили требуют входа, поэтому не проходят автоматическую проверку."],
+    ["Почему мало результатов?", "Поиск пропускает уже выданные компании. Выберите соседний город или выберите «С профилем» вместо «Проверенные». Многие профили требуют входа, поэтому не проходят автоматическую проверку."],
     ["Как проверяются соцсети?", "Отметка «Страница открылась» означает, что сервис ответил при проверке. Сверьте профиль с названием компании. Если доступность не подтверждена, появится «Проверьте контакт»."],
     ["Как вернуть клиентов?", "Кнопка «Очистить список» отправляет все активные карточки в архив. Нажмите «Вернуть из архива», чтобы восстановить их вместе со статусами."],
     ["Что писать бизнесу?", "В карточке раскройте первый текст. Кнопка «Сообщение» предложит дополнительные варианты. Во вкладке «Скрипты» есть шаблоны для разных ниш."],
@@ -1654,10 +1709,6 @@ document.addEventListener("change", function (event) {
     $("#single-help").textContent = verificationNote(S.multiOnly);
   }
   if (event.target.id === "need-phone") S.onlyPhone = event.target.checked;
-  if (event.target.id === "need-social") {
-    S.onlySocial = event.target.checked;
-    $("#social-tip").hidden = !S.onlySocial;
-  }
   if ($(".query-note")) $(".query-note").textContent = queryNote();
 });
 
@@ -1698,7 +1749,15 @@ function clickHandler(event) {
   var value = button.dataset.v;
   var id = button.dataset.id ? decodeURIComponent(button.dataset.id) : "";
 
-  if (action === "search-view" || action === "lead-view") {
+  if (action === "profiles" || action === "relax") {
+    if (action==="relax") S.multiOnly=false;
+    else { S.withProfile = value==="listed"; S.onlySocial = value==="open"; }
+    var empty = S.noResults;
+    S.noResults=false;
+    render(true);
+    var focus = $(action==="relax" ? "#multi-only" : ".profile-tabs [aria-pressed=true]");
+    if(focus){focus.focus({preventScroll:true}); if(empty) focus.scrollIntoView({block:"center"});}
+  } else if (action === "search-view" || action === "lead-view") {
     if(action==="search-view") S.searchView=value;
     else S.leadView=value;
     render(true);
@@ -1708,9 +1767,29 @@ function clickHandler(event) {
   } else if (action === "manual-city") {
     var city = $("#psearch").value.trim();
     if (city && city.length <= 80) applyPick("city", city);
+  } else if (action === "locate-lead") {
+    var selected=findLead(id);
+    if(selected && window.ClientMap && ClientMap.point(selected)){
+      S.leadView="map"; render(true);
+      var node=$("#geo-canvas");
+      if(node){ClientMap.locate(selected.id);node.scrollIntoView({block:"center"});}
+    }
   } else if (action === "proposal") {
     var card = findLead(id);
-    if(card) { card.serviceIndex = Number(value); render(true); }
+    if(card) {
+      card.serviceIndex=Number(value);
+      var old=event.target.closest(".lead");
+      if(old){
+        var expanded=old.querySelector("details[open]");
+        var holder=document.createElement("div");
+        holder.innerHTML=leadCard(card,0);
+        var replacement=holder.firstElementChild;
+        old.replaceWith(replacement);
+        if(expanded && replacement.querySelector("details"))replacement.querySelector("details").open=true;
+        var active=replacement.querySelector('[data-act="proposal"][aria-pressed="true"]');
+        if(active)active.focus({preventScroll:true});
+      }else render(true);
+    }
   } else if (action === "draft") {
     var customer = findLead(id);
     if (customer) copyText(pitch(customer)[value]);
@@ -2132,7 +2211,10 @@ function boot() {
     try { tg.ready(); tg.expand(); } catch (_) {}
     setTheme(window.ccTheme ? window.ccTheme() : (tg.colorScheme === "light" ? "light" : "dark"));
   }
-  refreshAll().then(appReady).catch(function (error) {
+  refreshAll().then(function(){
+    appReady();
+    if(S.runningSearch && S.tab==="search")go(S.runningSearch);
+  }).catch(function (error) {
     appReady();
     var app = $("#app");
     var banned = error.detail && error.detail.code === "banned";

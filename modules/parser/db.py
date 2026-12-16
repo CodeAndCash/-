@@ -800,6 +800,19 @@ async def job_update(job_id: str, **values) -> None:
         await db.close()
 
 
+async def active_search(uid: int) -> dict | None:
+    db = await conn()
+    try:
+        cur = await db.execute(
+            "SELECT id AS job_id, total AS count FROM jobs WHERE user_id=? AND status='running' LIMIT 1",
+            (uid,),
+        )
+        row = await cur.fetchone()
+        return dict(row) if row else None
+    finally:
+        await db.close()
+
+
 async def job_get(job_id: str, uid: int) -> dict | None:
     db = await conn()
     try:

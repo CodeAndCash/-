@@ -117,8 +117,16 @@ def decode(block, meta, index, box, country, city, niche, custom):
     s, w, n, e = box
     f = pq.ParquetFile(block, metadata=meta, pre_buffer=False)
     result = []
+    import pyarrow.compute as pc
     for batch in f.iter_batches(row_groups=[index], columns=COLUMNS, use_threads=False, batch_size=1024):
-        for row in batch.to_pylist():
+        # Exclude distant records before converting addresses and links into Python objects.
+        bounds = batch.column("bbox")
+        x, y = bounds.field("xmin"), bounds.field("ymin")
+        inside = pc.and_(pc.and_(pc.greater_equal(x, w), pc.less_equal(x, e)),
+                         pc.and_(pc.greater_equal(y, s), pc.less_equal(y, n)))
+        if not pc.any(inside).as_py():
+            continue
+        for row in batch.filter(inside).to_pylist():
             xy = row.get("bbox") or {}
             x, y = xy.get("xmin"), xy.get("ymin")
             if x is None or y is None or not (w <= x <= e and s <= y <= n):
@@ -152,7 +160,7 @@ async def search(session, country, city, box, niche, custom):
         # Keep complete groups already decoded if the next region is slow.
         async with asyncio.timeout(32):
             await _collect(session, country, city, box, niche, custom, result)
-    except (TimeoutError, aiohttp.ClientError, OSError, asyncio.IncompleteReadError):
+    except (TimeoutError, aiohttp.ClientError, OSError, asyncio.IncompleteReadError, ValueError):
         if not result:
             raise
     return result
@@ -160,10 +168,13 @@ async def search(session, country, city, box, niche, custom):
 
 async def _collect(session, country, city, box, niche, custom, result):
     # Один декодер на процесс, остальным поискам по-прежнему доступны другие карты.
-    async with _guard:
-        source = Source(session)
-        groups_left = 4
-        for region in [r for r in INDEX["regions"] if overlaps(r, box)][:2]:
+    source = Source(session)
+    # Network I/O is independent for different cities. Serialize only the decoder.
+    regions = [r for r in INDEX["regions"] if overlaps(r, box)]
+    errors = []
+    groups_left = 4
+    for region in regions[:3]:
+        try:
             if groups_left == 0:
                 break
             size = region["length"]
@@ -176,17 +187,23 @@ async def _collect(session, country, city, box, niche, custom, result):
             footer = await source.block(region, size-8-length, size-8)
             meta, groups = await asyncio.to_thread(groups_for, footer + tail, box)
             for _, index, start, end in groups[:groups_left]:
-                if end-start > source.remaining and result:
-                    break
+                cached = _CACHE.get((region["url"], start, end))
+                if end-start > source.remaining and not (cached and cached[0] > time.monotonic()):
+                    errors.append(ValueError("Исчерпан лимит загрузки Overture"))
+                    continue
                 try:
                     data = await source.block(region, start, end)
-                except (aiohttp.ClientError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError):
-                    if result:
-                        return result
-                    raise
-                part = await asyncio.to_thread(decode, Block(start, data, size), meta, index, box,
-                                               country, city, niche, custom)
+                    async with _guard:
+                        part = await asyncio.to_thread(decode, Block(start, data, size), meta, index, box,
+                                                       country, city, niche, custom)
+                except (aiohttp.ClientError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError) as exc:
+                    errors.append(exc)
+                    continue
                 result.extend(part)
                 groups_left -= 1
             del meta
+        except (aiohttp.ClientError, OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError) as exc:
+            errors.append(exc)
+    if errors and not result and groups_left == 4:
+        raise errors[-1]
     return result

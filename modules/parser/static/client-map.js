@@ -90,6 +90,7 @@ window.ClientMap = (function () {
         '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>'});
     layer=current;
     current.on("tileload",function(){if(layer===current){loaded++;note.hidden=true;}});
+    current.on("loading",function(){errors=0;loaded=0;});
     current.on("tileerror",function(){errors++;});
     current.on("load",function(){
       if(map!==owner||layer!==current||loaded||!errors) return;
@@ -127,5 +128,9 @@ window.ClientMap = (function () {
       observer.observe(node);
     }
   }
-  return {start:start,destroy:destroy,shell:shell,point:point};
+  function locate(id) {
+    var index=records.findIndex(function(r){return r.lead.id===id;});
+    if(index>=0)select(index,true);
+  }
+  return {start:start,destroy:destroy,shell:shell,point:point,locate:locate};
 })();

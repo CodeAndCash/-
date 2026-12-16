@@ -361,6 +361,15 @@ def extract_contacts(tags: dict, country: str = "") -> dict:
     if fb:
         contacts["fb"] = fb
 
+    # Providers sometimes put social URLs in another platform's field.
+    for field in ("contact:social_media", "social_media", "contact:social", "contact:facebook",
+                  "contact:instagram", "contact:vk", "contact:telegram", "contact:tiktok",
+                  "contact:linkedin", "contact:whatsapp", "facebook", "instagram", "telegram", "vk"):
+        for link in re.split(r"[;|\s]+", str(tags.get(field) or "")):
+            if "." in link and "/" in link:
+                kind, value = cn.profile(link, country)
+                if kind and value and not (kind == "vk" and "vkg" in contacts):
+                    contacts.setdefault(kind, value)
     street = " ".join(
         part for part in (
             tags.get("addr:street", "").strip(),
@@ -676,7 +685,7 @@ def _osm_phone_raw(tags: dict) -> str:
 
 def osm_candidate(element: dict, country: str, city: str) -> dict | None:
     tags = element.get("tags") or {}
-    name = (tags.get("name") or "").strip()
+    name = (tags.get("name") or tags.get("name:en") or tags.get("name:ru") or tags.get("brand") or "").strip()
     if not name or _osm_is_closed(tags):
         return None
     lat = element.get("lat", (element.get("center") or {}).get("lat"))
@@ -689,9 +698,8 @@ def osm_candidate(element: dict, country: str, city: str) -> dict | None:
         "source": "osm",
         "source_url": f"https://www.openstreetmap.org/{key}",
         "name": name,
-        # Город показываем тот, в котором искали: в данных карт он бывает записан
-        # на местном языке или как пригород.
-        "city": city or tags.get("addr:city") or "",
+        # При расширении поиска показываем реальный населённый пункт из адреса.
+        "city": tags.get("addr:city") or city or "",
         "phone_raw": _osm_phone_raw(tags),
         "url_raw": tags.get("website") or tags.get("contact:website") or tags.get("url") or "",
         "address": address,
@@ -961,7 +969,25 @@ async def _report(callback, *args) -> None:
         log.exception("Search callback failed")
 
 
-def empty_reason(stats, require_phone=False, require_social=False):
+PROFILE_KEYS = ("tg", "ig", "vk", "vkg", "fb", "tt", "li")
+
+
+def has_profile(contacts):
+    return any(contacts.get(k) and not (k == "tg" and analysis.is_bot_name(contacts[k])) for k in PROFILE_KEYS)
+
+
+def _profile_priority(row, country):
+    profiles = row.get("contacts") or {}
+    if not has_profile(profiles):
+        return 2
+    if profiles.get("tg") or (country in cn.CIS_MAPS and (profiles.get("vk") or profiles.get("vkg"))):
+        return 0
+    return 1
+
+
+def empty_reason(stats, require_phone=False, require_social=False, require_profile=False):
+    if stats.get("limited") and not require_social:
+        return "Часть проверок не завершилась вовремя. Повторите поиск позже или укажите конкретный город."
     if not stats.get("pool"):
         return "В этой области нет карточек по запросу. Попробуйте другое название ниши или поиск по стране."
     if not stats.get("eligible"):
@@ -970,7 +996,9 @@ def empty_reason(stats, require_phone=False, require_social=False):
         if stats.get("taken"):
             return "Подходящие компании уже выданы или исключены. Проверьте раздел «Клиенты» и архив."
     if require_social:
-        return "Не удалось подтвердить открытый профиль. Попробуйте снять фильтр «С открытой соцсетью»."
+        return "Открытых профилей подтвердить не удалось. Выберите «С профилем», чтобы проверить ссылки из каталогов вручную."
+    if require_profile:
+        return "Подходящих компаний с профилем не нашлось. Выберите «Все контакты», чтобы увидеть и компании с телефоном или почтой."
     if require_phone:
         return "Попробуйте снять фильтр «С телефоном», чтобы увидеть другие способы связи."
     if stats.get("mode") == "none":
@@ -998,6 +1026,7 @@ async def run_search(
     analyze: bool | None = None,  # совместимость со старым вызовом, фильтр всегда действует
     require_phone: bool = False,
     require_social: bool = False,
+    require_profile: bool = False,
     require_match: bool = False,
     check_domains: bool = True,
     diagnostics: dict | None = None,
@@ -1011,7 +1040,8 @@ async def run_search(
     if mode == "both" or mode not in MODE_SITES:
         mode = "none"
     stats = diagnostics if diagnostics is not None else {}
-    stats.update(mode=mode, taken=0, single=0)
+    stats.update(mode=mode, taken=0, single=0, unverified=0)
+    require_profile = require_profile or require_social
     allowed_sites = MODE_SITES[mode]
     taken = set() if callable(exclude_tokens) else set(exclude_tokens or ())
     checked = 0
@@ -1043,7 +1073,7 @@ async def run_search(
                 1 for item in candidates
                 if _possible(item, mode) and not (exclude_keys and item["key"] in exclude_keys)
                 and (not require_phone or item.get("phone_raw"))
-                and (not require_social or any(item.get("contacts", {}).get(k) for k in ("tg","vk","vkg","ig","fb","tt","li")))
+                and (not require_profile or has_profile(item.get("contacts") or {}))
                 and (item.get("phone_raw") or item.get("contacts"))
             )
 
@@ -1115,11 +1145,14 @@ async def run_search(
                         retry = build_query(inner, niche, custom, country=country,
                                             result_limit=result_limit, compact=True)
                         elements = await asyncio.wait_for(overpass(session, retry), timeout=16)
-                    osm = [
-                        candidate for candidate in (
-                            osm_candidate(element, country, area_city) for element in elements
-                        ) if candidate
-                    ]
+                    osm = []
+                    for element in elements:
+                        try:
+                            candidate = osm_candidate(element, country, area_city)
+                            if candidate:
+                                osm.append(candidate)
+                        except (TypeError, ValueError, AttributeError, KeyError, IndexError):
+                            continue
                     osm.sort(key=lambda item: (-_richness(item), -len(item["tags"])))
                     add(osm)
                 except asyncio.TimeoutError:
@@ -1165,7 +1198,10 @@ async def run_search(
             finally:
                 if not osm_task.done():
                     osm_task.cancel()
-            if isinstance(osm_result, Exception):
+            if isinstance(osm_result, (ValueError, KeyError, TypeError, AttributeError, IndexError, aiohttp.ClientError, OSError)):
+                failures.append("osm")
+                await _report(on_source_error, "osm", "Ошибка ответа: " + type(osm_result).__name__)
+            elif isinstance(osm_result, Exception):
                 raise osm_result
             if GEOAPIFY_API_KEY and bbox and useful_count() < target:
                 try:
@@ -1192,10 +1228,20 @@ async def run_search(
             box, from_point = await area_bbox(area_city)
             before = useful_count()
             await collect_area(area_city, box)
-            if from_point and useful_count() - before < count and (city or not before):
+            available = useful_count() - before
+            if city and from_point and available >= count and callable(exclude_tokens):
+                # The shared exclusion list can exhaust the centre even for a first search.
+                pool = [claim_tokens(_identity(r, country, city)) for r in candidates
+                        if _possible(r, mode) and not r.get("excluded")
+                        and (not require_profile or has_profile(r.get("contacts") or {}))
+                        and (not require_phone or r.get("phone_raw"))]
+                used = await exclude_tokens(set().union(*pool)) if pool else set()
+                available = sum(bool(t) and not (t & used) for t in pool)
+            if from_point and available < count and (city or not before):
                 # мало бизнесов в центре — один раз расширяем район (пригороды, агломерация)
                 wide = countries.city_bbox(country, area_city, scale=2.2)
                 if wide:
+                    stats["widened"] = True
                     await collect_area(area_city, wide, widened=True)
 
         if city:
@@ -1312,11 +1358,13 @@ async def run_search(
                     continue
                 if require_phone and not cn.phones(row.get("phone_raw"), country):
                     continue
-                if require_social and not any((row.get("contacts") or {}).get(k) for k in ("tg","ig","vk","vkg","fb","tt","li")):
+                if require_profile and not has_profile(row.get("contacts") or {}):
                     continue
             eligible.append(g)
         if mode == "none":
-            eligible.sort(key=lambda g: evidence.source_count(g[0]) < 2)
+            eligible.sort(key=lambda g: (
+                evidence.source_count(g[0]) < 2, _profile_priority(g[0], country)
+            ))
         stats["eligible"] = len(eligible)
         for candidate, _identity_old, pretty, _tokens in eligible[:candidate_limit]:
             # После склейки признаки пересчитываем: добавились телефоны, адрес и контакты.
@@ -1390,8 +1438,10 @@ async def run_search(
                     return await telegram.exists(value)
                 return await social.exists("vk" if key == "vkg" else key, value)
 
-            keys = [k for k in ("tg", "ig", "vk", "vkg", "fb", "tt", "li") if lead_contacts.get(k)]
+            keys = [k for k in PROFILE_KEYS if lead_contacts.get(k)]
             checks_done = await asyncio.gather(*(check_link(k, lead_contacts[k]) for k in keys))
+            if mode == "none" and lead_contacts.get("tg", "").lstrip("@").lower() in telegram.has_site:
+                return
             if mode == "none" and any(
                 ("vk" if k == "vkg" else k, lead_contacts[k].lstrip("@").lower()) in social.has_site for k in keys
             ):
@@ -1445,8 +1495,11 @@ async def run_search(
             }
             need = "bot" if mode == "bot" else analysis.classify(site, site_info["reasons"], bool(tg_bot))
             reachable = cn.has_reachable_contact(phone_e164, lead_contacts)
-            if require_social and not any(states.get(k) == "open" for k in ("ig", "fb", "tg", "vk", "vkg", "tt", "li") if k in lead_contacts):
-                reachable = False
+            if require_profile and not has_profile(lead_contacts):
+                return
+            if require_social and not any(states.get(k) == "open" and lead_contacts.get(k) for k in PROFILE_KEYS):
+                stats["unverified"] += 1
+                return
             lead = {
                 "osm_key": candidate["key"],
                 "name": candidate["name"],
@@ -1479,17 +1532,19 @@ async def run_search(
                 if duplicate is None:
                     result_index.add(identity)
                 keep = site in allowed_sites and bool(need)
-                if (duplicate is None and keep and reachable and len(results) < count
-                        and claimable(lead)):
+                if duplicate is None and keep and reachable and claimable(lead):
                     results.append(lead)
 
         async def track(candidate, identity, pretty):
             nonlocal checked
-            await handle(candidate, identity, pretty)
+            try:
+                await handle(candidate, identity, pretty)
+            except (asyncio.TimeoutError, aiohttp.ClientError, OSError, UnicodeError):
+                stats["incomplete"] = stats.get("incomplete", 0) + 1
             async with result_lock:
                 checked += 1
                 if progress:
-                    await progress(len(results), checked)
+                    await progress(min(count, len(results)), checked)
 
         # Fill from corroborated records first. A fast single-source result must
         # never take the last place while a better match is still being checked.
@@ -1497,22 +1552,42 @@ async def run_search(
         if mode == "none" and not require_match:
             stages = [[r for r in unique_candidates if evidence.source_count(r[0]) >= 2],
                       [r for r in unique_candidates if evidence.source_count(r[0]) < 2]]
+        # Do not let fast phone-only rows consume the entire batch while profiles load.
+        if mode == "none" and not require_profile:
+            stages = [subset for group in stages for subset in (
+                [r for r in group if has_profile(r[1]["contacts"])],
+                [r for r in group if not has_profile(r[1]["contacts"])]
+            ) if subset]
+        # Small batches let a slower verified profile compete with a quick
+        # inconclusive response. Never enqueue hundreds of profile requests.
+        deadline = time.monotonic() + (82 if mode == "none" else 140)
         for stage in stages:
             if len(results) >= count:
                 break
-            tasks = [asyncio.create_task(track(*candidate)) for candidate in stage]
-            try:
-                for task in asyncio.as_completed(tasks):
-                    await task
-                    if len(results) >= count:
-                        break
-            finally:
-                for task in tasks:
-                    if not task.done():
-                        task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
+            pos = 0
+            while pos < len(stage) and len(results) < count:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    stats["limited"] = True
+                    break
+                batch = stage[pos:pos + min(20, max(6, count - len(results) + 3))]
+                pos += len(batch)
+                tasks = [asyncio.create_task(track(*candidate)) for candidate in batch]
+                try:
+                    done, pending = await asyncio.wait(tasks, timeout=remaining)
+                    for task in done:
+                        task.result()
+                    if pending:
+                        stats["limited"] = True
+                finally:
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
 
         output = sorted(results, key=lambda item: (
-            item["info"]["manual_check"], -item["info"]["listing_count"], -item["hot"]
+            item["info"]["manual_check"], -item["info"]["listing_count"],
+            "open" not in item["info"]["link_states"].values(),
+            not has_profile(item["contacts"]), -item["hot"]
         ))[:count]
     return output

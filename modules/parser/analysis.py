@@ -316,6 +316,42 @@ def priority(lead: dict) -> tuple[int, str]:
     return score, ", ".join(parts) + "."
 
 
+async def _profile_html(response, limit=200_000):
+    # read(n) may return just the first TCP chunk, before the profile metadata.
+    data = bytearray()
+    while len(data) < limit:
+        chunk = await response.content.read(min(32768, limit - len(data)))
+        if not chunk:
+            break
+        data.extend(chunk)
+        if b"</html>" in chunk:
+            break
+    return bytes(data[:limit]).decode("utf-8", "ignore").lower()
+
+
+def _profile_result(kind, key, url, body):
+    """Confirm an actual profile, never a login redirect or generic landing page."""
+    if any(v in url.lower() for v in ("/login", "/accounts/", "/challenge", "/checkpoint", "/consent", "/auth/")):
+        return None
+    if any(marker in body for marker in SocialChecker.DEAD_MARKERS):
+        return False
+    observed = cn.profile(url, "")[1].lstrip("@").lower()
+    if not observed or observed != key:
+        return None
+    if kind == "tg":
+        return True if "tgme_page_title" in body else None
+    if kind == "ig":
+        match = re.search(r"@" + re.escape(key) + r"(?![\w.])", body)
+        if match or re.search(r'"username"\s*:\s*"' + re.escape(key) + '"', body):
+            return True
+        return None
+    if "og:title" not in body or re.search(r'<title[^>]*>\s*(?:log in|facebook[\s–-]*log|вход|войти)', body):
+        return None
+    if kind in ("tt", "li") and key not in body:
+        return None
+    return True
+
+
 class TelegramChecker:
     """Проверяет, что публичная ссылка t.me действительно открывает аккаунт, канал или бота.
 
@@ -325,6 +361,7 @@ class TelegramChecker:
         self.session = session
         self.semaphore = asyncio.Semaphore(concurrency)
         self.cache: dict[str, bool | None] = {}
+        self.has_site = set()
 
     async def exists(self, name: str) -> bool | None:
         key = name.lstrip("@").lower()
@@ -344,8 +381,12 @@ class TelegramChecker:
                     elif response.status != 200:
                         result = None
                     else:
-                        body = (await response.content.read(60_000)).decode("utf-8", "ignore")
-                        result = True if "tgme_page_title" in body else None
+                        body = await _profile_html(response, 60000)
+                        result = _profile_result("tg", key, str(response.url), body)
+                        if result:
+                            from .site_evidence import telegram_has_site
+                            if telegram_has_site(body):
+                                self.has_site.add(key)
             except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
                 result = None
         self.cache[key] = result
@@ -395,22 +436,11 @@ class SocialChecker:
                     if response.status in (404, 410):
                         result = False
                     elif response.status == 200:
-                        body = (await response.content.read(200_000)).decode("utf-8", "ignore").lower()
+                        body = await _profile_html(response)
                         from .site_evidence import profile_has_site
-                        if profile_has_site(body):
+                        result = _profile_result(kind, key[1], str(response.url), body)
+                        if result is not False and profile_has_site(body):
                             self.has_site.add(key)
-                        if any(marker in body for marker in self.DEAD_MARKERS):
-                            result = False
-                        elif any(value in str(response.url).lower() for value in ("/login", "/accounts/", "/challenge", "/checkpoint")):
-                            result = None
-                        elif kind in ("tt", "li"):
-                            observed = cn.extra_profile(kind, str(response.url))
-                            result = True if "og:title" in body and observed.lower() == key[1] and key[1] in body else None
-                        elif kind == "ig":
-                            result = True if f"@{key[1]}" in body or f'"username":"{key[1]}"' in body else None
-                        else:
-                            observed = cn.facebook(str(response.url)) if kind == "fb" else cn.vk(str(response.url))
-                            result = True if "og:title" in body and observed.lower() == key[1] else None
             except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
                 result = None
         self.cache[key] = result

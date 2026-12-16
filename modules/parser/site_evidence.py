@@ -40,12 +40,29 @@ def links(item):
             yield value
 
 
+def telegram_has_site(body):
+    from selectolax.parser import HTMLParser
+    from .contacts import profile
+    bio = HTMLParser(body).css_first(".tgme_page_description")
+    if not bio:
+        return False
+    urls = [a.attributes.get("href") or "" for a in bio.css("a[href]")]
+    urls.extend(re.findall(r"(?:https?://|www\.)[^\s<>]+", bio.text(), re.I))
+    return any(re.match(r"^(?:https?://|www\.)", url, re.I) and not profile(url, "")[0] for url in urls)
+
+
 def profile_has_site(body):
     """Only explicit outbound links in profile fields, never assets or page footers."""
     text = html.unescape(body).replace(r"\/", "/").replace(r"\u0026", "&")
     for value in re.findall(r'"(?:external_url|website_url|website|biolink|bio_link|link_url)"\s*:\s*"([^"]+)"', text, re.I):
-        if re.search(r'(?:https?://|www\.|[\w-]+\.[a-z]{2,})', value, re.I):
+        from .contacts import profile
+        if re.search(r'(?:https?://|www\.|[\w-]+\.[a-z]{2,})', value, re.I) and not profile(value, "")[0]:
             return True
+    for bio in re.findall(r'"(?:biography|bio)"\s*:\s*"([^"]{1,1400})"', text, re.I):
+        from .contacts import profile
+        for url in re.findall(r"(?:https?://|www\.)[^\s<>]+", bio, re.I):
+            if not profile(url, "")[0]:
+                return True
     for target in re.findall(r'(?:l\.facebook\.com/l\.php\?u=|l\.instagram\.com/\?u=)([^" &]+)', text, re.I):
         if unquote(target).startswith(("https://", "http://")):
             return True

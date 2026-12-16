@@ -22,9 +22,9 @@ _VK_RESERVED = {
 }
 _IG_RESERVED = {
     "http", "https", "www", "p", "reel", "reels", "stories", "explore",
-    "accounts", "direct", "tv", "about", "legal", "developer", "web",
+    "accounts", "direct", "tv", "about", "legal", "developer", "web", "share", "login", "challenge", "tags", "directory",
 }
-_FB_RESERVED = {"sharer", "sharer.php", "share", "dialog", "plugins", "tr", "login", "home.php"}
+_FB_RESERVED = {"sharer", "sharer.php", "share", "dialog", "plugins", "tr", "login", "home.php", "groups", "watch", "reel", "events", "marketplace", "share.php", "photo.php", "story.php", "l.php", "pages", "people", "posts", "video", "login.php", "help", "search", "videos"}
 _EMAIL = re.compile(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,24}", re.I)
 _EMAIL_JUNK_DOMAINS = (
     "example.com", "example.org", "domain.com", "sentry.io", "sentry-next.wixpress.com",
@@ -194,12 +194,11 @@ def facebook(raw: object) -> str:
         segments = [segment for segment in path.split("/") if segment]
         if not segments:
             return ""
+        if segments[0].lower() in ("people", "pages") and len(segments) >= 3 and segments[2].isdecimal():
+            return "https://www.facebook.com/profile.php?id=" + segments[2]
         if segments[0] == "profile.php":
             page_id = parse_qs(query).get("id", [""])[0]
             return f"https://www.facebook.com/profile.php?id={page_id}" if page_id.isdigit() else ""
-        if segments[0] in ("pages", "people") and len(segments) >= 3:
-            tail = "/".join(segments[:3])
-            return "https://www.facebook.com/" + quote(tail, safe="/-_.")
         name = segments[0]
     else:
         name = value.lstrip("@")

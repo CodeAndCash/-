@@ -171,6 +171,7 @@ async def api_me(x_init_data: str | None = Header(None, alias="X-Init-Data")):
         "access": access,
         # Browser-specific, domain-restricted Raster Tiles key. Never send provider search keys.
         "raster_key": parser_config.PUBLIC_TILE_KEY if db.is_member(user) else "",
+        "running_search": await db.active_search(user["id"]) if db.is_member(user) and not user.get("_view") else None,
         "niches": niches.public_list(),
         "countries": countries.public_list(),
         "sources": [label for label, on in (
@@ -195,6 +196,7 @@ class SearchRequest(BaseModel):
     custom: str = Field(default="", max_length=80)
     require_phone: bool = False
     require_social: bool = False
+    require_profile: bool = False
     include_single: bool = True
     flt: str = Field(default="none", pattern=r"^(none|weak|both|bot|all)$")
     count: int = Field(ge=1, le=200)
@@ -339,6 +341,7 @@ async def _worker(
                 on_analyzed=db.record_analyzed,
                 require_phone=request.require_phone,
                 require_social=request.require_social,
+                require_profile=request.require_profile,
                 require_match=not request.include_single,
                 diagnostics=diagnostics,
             )
@@ -346,13 +349,19 @@ async def _worker(
             lead.setdefault("info", {})["search_id"] = job_id
         claimed = await db.claim_leads(user_id, leads)
         found = len(claimed)
+        log.info("CC_SEARCH niche=%s pool=%s checked=%s saved=%s social=%s open=%s mapped=%s sources_down=%s",
+                 request.niche, diagnostics.get("pool", 0), progress_state["checked"], found,
+                 sum(search_engine.has_profile(r.get("contacts") or {}) for r in leads),
+                 sum("open" in r["info"].get("link_states", {}).values() for r in leads),
+                 sum(r.get("lat") is not None and r.get("lon") is not None for r in leads),
+                 ",".join(diagnostics.get("failures", [])) or "-")
         if trial:
             if found == 0:
                 await db.refund_trial(user_id)
         else:
             charged = found
             await db.adjust_usage(user_id, usage_day, charged - request.count)
-        note = "" if found else search_engine.empty_reason(diagnostics, request.require_phone, request.require_social)
+        note = "" if found else search_engine.empty_reason(diagnostics, request.require_phone, request.require_social, request.require_profile)
         await db.job_update(
             job_id,
             status="done", error=note,
