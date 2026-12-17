@@ -193,6 +193,7 @@ function openPicker(key) {
 }
 
 function applyPick(key, value) {
+  if(key!=="sniche") clearOutcome();
   if (key === "country") {
     if (S.country !== value) S.city = "";
     S.country = value;
@@ -485,25 +486,81 @@ function contactOptions() {
     '</div><p class="count-tip" id="social-tip">'+modes.find(function(m){return m[0]===selected;})[2]+'</p>'+
     '<label class="must-phone"><input type="checkbox" id="need-phone"'+(S.onlyPhone?" checked":"")+'>Обязательно с телефоном</label></div>';
 }
-function retryFilter() {
-  var type = S.onlySocial ? "listed" : S.withProfile ? "any" : "";
-  var label = S.onlySocial ? "Показать настройки с профилем" : "Показать все способы связи";
-  if (S.multiOnly && S.flt==="none" && /источник|каталог/.test(S.emptyNote||"")) {
-    return '<button class="retry-filter" data-act="relax">Снять ограничение по каталогам</button>';
+var adviceLabels = {
+  weak:"Выбрать «Слабый сайт»",none:"Выбрать «Без сайта»",city:"Другой город",
+  niche:"Сменить нишу",phone:"Снять требование телефона",listed:"Выбрать «С профилем»",
+  single:"Включить один источник",contacts:"Все способы связи",clients:"Мои клиенты",retry:"Повторить поиск"
+};
+
+function clearOutcome(){
+  S.report=null; S.noResults=false;
+}
+
+function outcome(partial){
+  var report=S.report;
+  if(!report || !report.message) return "";
+  var selected=report.filters||{};
+  var location=selected.city || (COUNTRIES.find(function(c){return c.code===selected.country;})||{}).title || "";
+  var subtitle=[location,report.niche].filter(Boolean).join(" · ");
+  var title=report.failed ? "Поиск прервался" : partial ? "Найдено "+report.found+" из "+report.requested :
+    report.pool ? "Компании есть, совпадений нет" : "Нет новых результатов";
+  var actions=(report.actions||[]).filter(function(a){return Object.prototype.hasOwnProperty.call(adviceLabels,a);});
+  var facts=report.facts||[], notes=report.notes||[];
+  function fact(pair){
+    return '<div><dt>'+esc(pair[0])+'</dt><dd>'+Number(pair[1])+'</dd></div>';
   }
-  return type ? '<button class="retry-filter" data-act="profiles" data-v="'+type+'">'+label+'</button>' : "";
+  var main=partial?0:3;
+  return '<section class="search-outcome'+(partial?' partial':' empty-advice')+'" aria-labelledby="outcome-title">'+
+    (subtitle?'<small>'+esc(subtitle)+'</small>':'')+
+    '<h2 id="outcome-title" role="status">'+esc(title)+'</h2>'+
+    '<p>'+esc(report.message)+'</p>'+
+    (report.pool && !partial?'<dl>'+fact(["Карточек до объединения",report.pool])+facts.slice(0,main).map(fact).join("")+'</dl>':'')+
+    (facts.length>main?'<details><summary>'+(partial?'Почему меньше · '+Number(report.pool)+' карточек до отбора':'Другие причины · '+(facts.length-main))+'</summary><dl>'+facts.slice(main).map(fact).join("")+'</dl></details>':'')+
+    notes.map(function(t){return '<small>'+esc(t)+'</small>';}).join("")+
+    '<div class="outcome-actions">'+actions.map(function(k){return '<button data-act="advice" data-v="'+k+'">'+esc(adviceLabels[k])+'</button>';}).join("")+'</div>'+
+    (report.failed || !partial ? '<small>Лимит за этот поиск не списан.</small>' : '<small>Списаны только найденные компании.</small>')+
+    '</section>';
+}
+function applyAdvice(key){
+  var f=(S.report||{}).filters;
+  if(!f || S.loading || !Object.prototype.hasOwnProperty.call(adviceLabels,key))return;
+  if(key==="clients"){
+    S.filter="all"; S.clientQuery=""; S.tab="leads"; S.leadView="list"; render(); return;
+  }
+  S.tab="search";
+  if(key==="weak" || key==="none")S.flt=key;
+  if(key==="phone")S.onlyPhone=false;
+  if(key==="listed"){S.withProfile=true; S.onlySocial=false;}
+  if(key==="contacts"){S.withProfile=false; S.onlySocial=false;}
+  if(key==="single")S.multiOnly=false;
+  clearOutcome();render();
+  if(key==="city" || key==="niche"){openPicker(key);return;}
+  if(key==="retry"){go();return;}
+  var target=$((key==="weak"||key==="none")?".lead-modes .on":key==="single"?"#multi-only":key==="phone"?"#need-phone":".profile-tabs [aria-pressed=true]");
+  if(target){target.focus({preventScroll:true});target.scrollIntoView({block:"center"});}
+  toast("Условия изменены. Запустите поиск, когда будете готовы.");
+}
+function rememberOutcome(job, payload, failed){
+  var r=job.report||{}, f=r.filters||payload;
+  if(r.filters){
+    S.city=f.city; S.country=f.country; S.niche=f.niche; S.custom=f.custom||"";
+    S.flt=["weak","none","bot"].indexOf(f.flt)>=0?f.flt:"none";
+    S.onlySocial=!!f.require_social; S.withProfile=!!f.require_profile&&!S.onlySocial;
+    S.onlyPhone=!!f.require_phone; S.multiOnly=f.include_single===false;
+  }
+  if(!failed && job.total>0 && job.found>=job.total){clearOutcome();return;}
+  var suggestion=S.onlySocial?"Выберите «С профилем», чтобы проверить ссылки вручную.":
+    S.onlyPhone?"Снимите флажок «Обязательно с телефоном» или выберите другой город.":"Попробуйте другую нишу или город.";
+  S.noResults=failed||!job.found;
+  S.report=Object.assign({found:job.found,requested:job.total,filters:f,actions:failed?["retry","city"]:["city","niche"],
+    message:job.error||job.note||suggestion},r,{failed:failed});
 }
 function vSearch() {
   var rest = remaining();
   var options = countOptions(rest);
   if (options.indexOf(S.count) < 0) S.count = options.indexOf(15) >= 0 ? 15 : (options[0] || 0);
   var country = currentCountry();
-  return '<section class="screen prospect-search">' + searchCover() +
-    (S.noResults ? '<p class="empty-advice" role="status">Новых компаний не нашлось. ' +
-      (S.emptyNote ? esc(S.emptyNote) : S.onlySocial ? 'Выберите «С профилем». Для части соцсетей нужен вход.' :
-       S.onlyPhone ? 'Снимите флажок «Обязательно с телефоном», чтобы увидеть компании с другими контактами.' :
-       S.flt==="none" && S.multiOnly ? 'Попробуйте отключить строгую сверку по двум каталогам.' :
-       'Попробуйте соседний город или другую нишу.' ) + retryFilter() + '</p>' : '') +
+  return '<section class="screen prospect-search">' + (S.noResults ? outcome(false) : searchCover()) +
     '<div class="geo-fields"><div><h3>Страна</h3>' + pickBtn("country",country.title,"Страна") +
     '</div><div><h3>Город</h3>' + pickBtn("city",S.city || (country.cities.length ? "Все крупные города" : "Введите город"),"Город") +
     '</div><div class="niche-control"><h3>Ниша</h3>' + pickBtn("niche", nicheTitle(S.niche) || "Выберите нишу", "Ниша") + '</div></div>' +
@@ -548,7 +605,7 @@ function loadingView() {
   var progress = S.progress || { found: 0, checked: 0, total: 1 };
   return '<section class="screen center search-running">' + searchCover() +
     "<h2>Ищу и проверяю бизнесы</h2>" +
-    '<div class="glow"><i id="pb" style="width:' + Math.max(3, S.shown) + '%"></i></div>' +
+    '<div class="glow"><i id="pb" style="transform:scaleX(' + Math.max(3, S.shown)/100 + ')"></i></div>' +
     '<p class="counts"><span>Найдено <b id="pfound">' + S.dispFound + "</b> из " + progress.total +
     '</span><span>Рассмотрено <b id="pchecked">' + S.dispChecked + "</b></span></p>" +
     '<p class="tipline" id="ptip">' + esc(TIPS[S.tipIndex % TIPS.length]) + "</p>" +
@@ -559,9 +616,9 @@ function loadingView() {
 
 function paintLoading() {
   var bar = $("#pb"), found = $("#pfound"), checked = $("#pchecked");
-  if (bar) bar.style.width = S.shown.toFixed(1) + "%";
-  if (found) found.textContent = S.dispFound;
-  if (checked) checked.textContent = S.dispChecked;
+  if (bar) bar.style.transform = "scaleX("+(S.shown/100).toFixed(3)+")";
+  if (found && found.textContent!==String(S.dispFound)) found.textContent = S.dispFound;
+  if (checked && checked.textContent!==String(S.dispChecked)) checked.textContent = S.dispChecked;
 }
 
 function stopLoadingLoop() {
@@ -578,6 +635,7 @@ function startLoadingLoop() {
   var tipAt = last;
   var finished = false;
   if (!S.startedAt) S.startedAt = last;
+  var motion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");
   S.loop = setInterval(function () {
     var now = performance.now();
     var dt = Math.min(200, now - last);
@@ -587,6 +645,8 @@ function startLoadingLoop() {
     var total = Math.max(1, progress.total);
     var finishing = S.finalFound != null;
     var target = finishing ? S.finalFound : Math.min(progress.found, total);
+    var reduce = motion && motion.matches;
+    if (reduce || document.hidden) S.dispFound=target;
     var stepMs = finishing ? Math.max(22, Math.min(110, 1100 / Math.max(1, target - S.dispFound))) : 150;
     acc += dt;
     while (acc >= stepMs && S.dispFound < target) { S.dispFound += 1; acc -= stepMs; }
@@ -599,7 +659,7 @@ function startLoadingLoop() {
       S.shown += (90 - S.shown) * 0.00004 * dt;
       S.shown = Math.max(S.shown, 6 + S.dispFound / total * 82);
     }
-    if (now - tipAt > 3800) {
+    if (!document.hidden && S.tab==="search" && now - tipAt > 3800) {
       tipAt = now;
       var tip = $("#ptip");
       if (tip) {
@@ -608,16 +668,16 @@ function startLoadingLoop() {
           S.tipIndex = (S.tipIndex + 1) % TIPS.length;
           var node = $("#ptip");
           if (node) { node.textContent = TIPS[S.tipIndex]; node.classList.remove("fade"); }
-        }, 350);
+        }, 180);
       }
     }
-    paintLoading();
+    if(!document.hidden && S.tab==="search")paintLoading();
     if (finishing && !finished && S.dispFound >= S.finalFound) {
       finished = true;
       S.shown = 100;
       paintLoading();
       stopLoadingLoop();
-      setTimeout(function () { if (S.onFinish) S.onFinish(); }, 450);
+      setTimeout(function () { if (S.onFinish) S.onFinish(); }, reduce ? 0 : 160);
     }
   }, 40);
 }
@@ -654,8 +714,7 @@ function go(resume) {
     include_single: !S.multiOnly,
     count: count
   };
-  S.noResults = false;
-  S.emptyNote = "";
+  clearOutcome();
   S.loading = true;
   S.shown = 3;
   S.dispFound = 0;
@@ -700,15 +759,14 @@ function go(resume) {
               loadLeads().catch(function(){return loadLeads();})]).then(function(){return null;},function(error){return error;});
             S.onFinish = function () {
               ready.then(function (failure) {
-                if(failure){stop("Результат сохранён. Откройте «Клиенты» после восстановления связи.");return;}
+                if(failure && found){stop("Результат сохранён. Откройте «Клиенты» после восстановления связи.");return;}
                 S.clientQuery = "";
                 S.visibleLeads = clientPage;
                 S.searchId = found ? result.job_id : "";
                 S.filter = found ? "latest" : "all";
-                S.noResults = !found;
-                S.emptyNote = job.note || "";
+                rememberOutcome(job,payload,false);
                 if (found) S.leadView = S.searchView || "list";
-                stop(found ? doneText(found, Number(job.total) || count) : "", found ? "leads" : "search");
+                stop(found && !S.report ? doneText(found, Number(job.total) || count) : "", found ? "leads" : "search");
                 if (S.trialOffer) showTrialOffer(S.trialOffer);
               }).catch(function (error) { stop(error.message); });
             };
@@ -719,7 +777,8 @@ function go(resume) {
             return;
           }
           if (job.status === "error") {
-            stop(job.error || "Поиск завершился с ошибкой.");
+            rememberOutcome(job,payload,true);
+            loadMe().catch(function(){}).then(function(){stop("");});
             return;
           }
           misses = 0;
@@ -1036,6 +1095,7 @@ function vLeads() {
   return '<section class="screen"><div class="top"><h2>Клиенты <small id="client-count" aria-live="polite">' +
     esc(clientCount(filtered)) + '</small></h2><button class="icon-btn" data-act="export" aria-label="Скачать Excel">' +
     ic("download") + "</button></div>" +
+    (S.filter==="latest" && S.searchId && S.report && !S.noResults ? outcome(true) : "") +
     (leads.length ? '<div id="result-facts" aria-label="По показанным компаниям">'+resultFacts(filtered)+'</div>' : "") +
     (leads.length && window.ClientMap ? resultSwitch(false) : "") +
     (leads.length ? '<input type="search" id="client-query" placeholder="Компания, город или телефон" aria-label="Поиск по клиентам" value="' + esc(S.clientQuery || "") + '">' : '') +
@@ -1709,6 +1769,10 @@ document.addEventListener("change", function (event) {
     $("#single-help").textContent = verificationNote(S.multiOnly);
   }
   if (event.target.id === "need-phone") S.onlyPhone = event.target.checked;
+  if ((event.target.id==="multi-only" || event.target.id==="need-phone") && S.report){
+    clearOutcome();
+    var report=$(".search-outcome"); if(report) report.remove();
+  }
   if ($(".query-note")) $(".query-note").textContent = queryNote();
 });
 
@@ -1749,14 +1813,16 @@ function clickHandler(event) {
   var value = button.dataset.v;
   var id = button.dataset.id ? decodeURIComponent(button.dataset.id) : "";
 
-  if (action === "profiles" || action === "relax") {
-    if (action==="relax") S.multiOnly=false;
-    else { S.withProfile = value==="listed"; S.onlySocial = value==="open"; }
-    var empty = S.noResults;
-    S.noResults=false;
+  if(action==="advice"){
+    applyAdvice(value);return;
+  }
+  if (["profiles","flt","niche","pickniche","count"].indexOf(action)>=0) clearOutcome();
+  if (action === "profiles") {
+    S.withProfile = value==="listed";
+    S.onlySocial = value==="open";
     render(true);
-    var focus = $(action==="relax" ? "#multi-only" : ".profile-tabs [aria-pressed=true]");
-    if(focus){focus.focus({preventScroll:true}); if(empty) focus.scrollIntoView({block:"center"});}
+    var focus = $(".profile-tabs [aria-pressed=true]");
+    if(focus)focus.focus({preventScroll:true});
   } else if (action === "search-view" || action === "lead-view") {
     if(action==="search-view") S.searchView=value;
     else S.leadView=value;
@@ -2008,7 +2074,13 @@ document.addEventListener("input", function (event) {
     return;
   }
   if (event.target.id === "city") S.city = event.target.value;
-  if (event.target.id === "cn") S.custom = event.target.value;
+  if (event.target.id === "cn") {
+    S.custom=event.target.value;
+    if(S.report){
+      clearOutcome();
+      var note=$(".search-outcome"); if(note)note.remove();
+    }
+  }
   if (event.target.id === "my-q") {
     S.myQuery = event.target.value;
     clearTimeout(S.myQT);

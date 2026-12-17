@@ -482,7 +482,15 @@ async def _fetch_public_page(
                     return response.status, "", str(response.url), ""
                 url = urljoin(str(response.url), location)
                 continue
-            raw_body = await response.content.read(220_000)
+            # A single read(n) may only contain the first network packet.
+            raw_body = bytearray()
+            while len(raw_body) < 220_000:
+                part = await response.content.read(min(32768, 220_000-len(raw_body)))
+                if not part:
+                    break
+                raw_body.extend(part)
+                if b"</html>" in part.lower():
+                    break
             try:
                 encoding = response.charset or "utf-8"
                 body = raw_body.decode(encoding, "ignore")
@@ -1030,6 +1038,7 @@ async def run_search(
     require_match: bool = False,
     check_domains: bool = True,
     diagnostics: dict | None = None,
+    sample_sites: bool = False,
 ) -> list[dict]:
     """Проверяем тип предложения после объединения всех сведений о компании.
 
@@ -1040,7 +1049,9 @@ async def run_search(
     if mode == "both" or mode not in MODE_SITES:
         mode = "none"
     stats = diagnostics if diagnostics is not None else {}
-    stats.update(mode=mode, taken=0, single=0, unverified=0)
+    stats.update(mode=mode, taken=0, single=0, unverified=0, website=0, signal=0, no_contact=0,
+                 no_phone=0, no_profile=0, has_bot=0, no_site=0, healthy=0, unknown=0,
+                 sampled=0, weak=0, broken=0)
     require_profile = require_profile or require_social
     allowed_sites = MODE_SITES[mode]
     taken = set() if callable(exclude_tokens) else set(exclude_tokens or ())
@@ -1263,6 +1274,7 @@ async def run_search(
                 )
                 for area_city, result in zip(batch, results):
                     if isinstance(result, GeoError):
+                        failures.append("geocoder")
                         await _report(on_source_error, "geocoder", f"{area_city}: {result}")
                     elif isinstance(result, BaseException):
                         raise result
@@ -1277,10 +1289,6 @@ async def run_search(
             raise GeoError(
                 "Источники данных сейчас недоступны. Попробуйте через несколько минут."
             )
-
-        if mode == "none" and require_match and failures and len({
-                "osm" if c.get("source") == "geoapify" else c.get("source") for c in candidates}) < 2:
-            raise GeoError("Не удалось сверить две карты. Отключите «Только два источника и больше» или повторите позже.")
 
         if config.VK_SERVICE_TOKEN:
             try:
@@ -1297,6 +1305,7 @@ async def run_search(
             e164, pretty = cn.phone(candidate["phone_raw"], country)
             found_contacts = dict(candidate.get("contacts") or {})
             if not (e164 or site_url or candidate.get("own_domain") or candidate.get("unclear_site") or cn.has_reachable_contact("", found_contacts)):
+                stats["no_contact"] += 1
                 continue
             identity = _identity(candidate, country, city)
             prepared.append((candidate, identity, pretty, claim_tokens(identity)))
@@ -1345,9 +1354,24 @@ async def run_search(
         candidate_limit = count * 6 + 40
         # Отсев до лимита, иначе первые карточки с сайтами вытесняют подходящие.
         eligible = []
+        alternatives = {}
+        stats["duplicates"] = len(prepared) - len(groups)
         for g in groups:
             row = g[0]
             if not _possible(row, mode):
+                if mode == "none" and row.get("url_raw"):
+                    stats["website"] += 1
+                    address = normalize_url(row["url_raw"])
+                    if (sample_sites and address and not row.get("unclear_site")
+                            and not row.get("excluded") and not (taken and g[3] & taken)
+                            and not own_index.find_duplicate(_identity(row, country, city))):
+                        alternatives.setdefault(urlsplit(address).hostname, address)
+                elif mode == "bot" and row.get("bot_link"):
+                    stats["has_bot"] += 1
+                elif mode == "weak" and not row.get("unclear_site"):
+                    stats["no_site"] += 1
+                else:
+                    stats["signal"] += 1
                 continue
             if row.get("excluded") or (taken and g[3] & taken) or own_index.find_duplicate(_identity(row, country, city)):
                 stats["taken"] += 1
@@ -1357,8 +1381,10 @@ async def run_search(
                     stats["single"] += 1
                     continue
                 if require_phone and not cn.phones(row.get("phone_raw"), country):
+                    stats["no_phone"] += 1
                     continue
                 if require_profile and not has_profile(row.get("contacts") or {}):
+                    stats["no_profile"] += 1
                     continue
             eligible.append(g)
         if mode == "none":
@@ -1403,6 +1429,7 @@ async def run_search(
                 async with lookups:
                     risk = await evidence.domain_risk(candidate["name"], country)
                 if risk or (risk is None and require_match):
+                    stats["signal" if risk else "unknown"] += 1
                     return
                 domain_checked = risk is False
             async with semaphore:
@@ -1413,6 +1440,13 @@ async def run_search(
                     site_info = await analyze_site(session, url, country)
             site = site_info["status"]
             if site == "unknown":
+                stats["unknown"] += 1
+                return
+            if mode == "weak" and site == "ok":
+                stats["healthy"] += 1
+                return
+            if mode == "bot" and site == "broken":
+                stats["unknown"] += 1
                 return
             page_contacts = dict(site_info["contacts"])
             if not phone_e164 and page_contacts.get("phone"):
@@ -1429,8 +1463,10 @@ async def run_search(
             if lead_contacts.get("tg") and analysis.is_bot_name(lead_contacts["tg"]):
                 tg_bot = tg_bot or lead_contacts["tg"]
             if mode == "bot" and tg_bot:
+                stats["has_bot"] += 1
                 return
             if require_phone and not phone_e164:
+                stats["no_phone"] += 1
                 return
 
             async def check_link(key, value):
@@ -1441,10 +1477,12 @@ async def run_search(
             keys = [k for k in PROFILE_KEYS if lead_contacts.get(k)]
             checks_done = await asyncio.gather(*(check_link(k, lead_contacts[k]) for k in keys))
             if mode == "none" and lead_contacts.get("tg", "").lstrip("@").lower() in telegram.has_site:
+                stats["signal"] += 1
                 return
             if mode == "none" and any(
                 ("vk" if k == "vkg" else k, lead_contacts[k].lstrip("@").lower()) in social.has_site for k in keys
             ):
+                stats["signal"] += 1
                 return
             for key, exists in zip(keys, checks_done):
                 if exists is False:
@@ -1496,6 +1534,7 @@ async def run_search(
             need = "bot" if mode == "bot" else analysis.classify(site, site_info["reasons"], bool(tg_bot))
             reachable = cn.has_reachable_contact(phone_e164, lead_contacts)
             if require_profile and not has_profile(lead_contacts):
+                stats["no_profile"] += 1
                 return
             if require_social and not any(states.get(k) == "open" and lead_contacts.get(k) for k in PROFILE_KEYS):
                 stats["unverified"] += 1
@@ -1532,8 +1571,13 @@ async def run_search(
                 if duplicate is None:
                     result_index.add(identity)
                 keep = site in allowed_sites and bool(need)
-                if duplicate is None and keep and reachable and claimable(lead):
-                    results.append(lead)
+                if not reachable:
+                    stats["no_contact"] += 1
+                elif keep:
+                    if duplicate is None and claimable(lead):
+                        results.append(lead)
+                    else:
+                        stats["taken"] += 1
 
         async def track(candidate, identity, pretty):
             nonlocal checked
@@ -1585,6 +1629,28 @@ async def run_search(
                             task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
 
+        stats["checked"] = checked
+        if len(results) < count and alternatives and not stats.get("limited"):
+            # Only inspect a small sample of public pages. No contacts or URLs
+            # from excluded records leave the worker or count toward usage.
+            async def assess(address):
+                try:
+                    page = await asyncio.wait_for(analyze_site(session, address, country), 4.5)
+                    return page["status"]
+                except (TimeoutError, aiohttp.ClientError, OSError, ValueError, KeyError, TypeError):
+                    return "unknown"
+                except Exception as exc:
+                    # Optional diagnosis must never cancel an otherwise valid search.
+                    log.warning("Site sample skipped: %s", type(exc).__name__)
+                    return "unknown"
+
+            states = await asyncio.gather(*(assess(url) for url in list(alternatives.values())[:3]))
+            stats["sampled"] = len(states)
+            stats["weak"] = states.count("weak")
+            stats["broken"] = states.count("broken")
+            stats["sample_unknown"] = states.count("unknown")
+        if len(eligible) > candidate_limit and len(results) < count:
+            stats["truncated"] = True
         output = sorted(results, key=lambda item: (
             item["info"]["manual_check"], -item["info"]["listing_count"],
             "open" not in item["info"]["link_states"].values(),

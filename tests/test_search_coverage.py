@@ -82,6 +82,7 @@ def test_job_to_map_and_repeat(monkeypatch):
     monkeypatch.setattr(config, "PREVIEW_USER", "boss_admin")
     monkeypatch.setattr(api, "_notify", AsyncMock())
     records = [place(619, name="Test Shop"), place(620, "https://shop.example")]
+    monkeypatch.setattr(parser, "analyze_site", AsyncMock(return_value={"status":"weak"}))
     for item in records:
         item["lat"] = 53.312
     monkeypatch.setattr(parser, "overpass", AsyncMock(return_value=records))
@@ -103,6 +104,12 @@ def test_job_to_map_and_repeat(monkeypatch):
     with TestClient(app) as c:
         key, state = run(c)
         assert state["found"] == 1, state
+        report = state["report"]
+        assert report["pool"] == 2 and report["found"] == 1
+        assert report["actions"] == ["weak", "city"]
+        assert "с замечаниями 1" in report["notes"][0]
+        assert "shop.example" not in str(report)
+        assert not c.get("/parser/api/jobs/" + key, headers=headers(222)).is_success
         leads = c.get("/parser/api/leads", headers=h).json()["leads"]
         fresh = [x for x in leads if x["info"].get("search_id") == key]
         assert len(fresh) == 1 and fresh[0]["phone"] and not fresh[0]["url"]

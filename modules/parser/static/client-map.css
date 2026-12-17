@@ -44,3 +44,35 @@
 .profile-tabs button:focus-visible,.retry-filter:focus-visible,.geo-marker:focus-visible{outline:2px solid var(--tx);outline-offset:2px}
 .geo-window .leaflet-marker-icon.geo-marker{display:grid;place-items:center}
 @media(max-width:355px){.profile-tabs{grid-template-columns:1fr}.profile-tabs button{font-size:13px}#result-facts{font-size:11px}}
+.search-outcome{padding:18px;border:1px solid var(--ln);border-radius:20px;background:var(--s1);margin:0 0 18px;font-size:14px;line-height:1.5;text-align:left;overflow-wrap:anywhere}
+.search-outcome h2{color:var(--tx);margin:4px 0 8px;font-size:21px;font-weight:700;line-height:1.18;text-wrap:balance;font-variant-numeric:tabular-nums}
+.search-outcome p{margin:0;color:var(--tx);text-wrap:pretty}
+.search-outcome small,.search-outcome summary{display:block;color:var(--mu);font-size:13px;line-height:1.45}
+.search-outcome small:not(:first-child){margin-top:8px}
+.search-outcome dl{margin:12px 0 6px}
+.search-outcome dl div{display:flex;align-items:baseline;gap:14px;justify-content:space-between;border-top:1px solid var(--ln);padding:7px 0}
+.search-outcome dt{color:var(--mu);font-size:13px}
+.search-outcome dd{margin:0;color:var(--tx);font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}
+.search-outcome summary{cursor:pointer;min-height:40px;padding:10px 0}
+.search-outcome summary:after{content:"＋";float:right}
+.search-outcome details[open] summary:after{content:"−"}
+.outcome-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.outcome-actions button{flex:1 1 auto;min-height:44px;background:var(--s2);color:var(--tx);border:1px solid var(--ln);border-radius:14px;padding:10px 12px;font:inherit;font-weight:600;line-height:1.3}
+.outcome-actions button:first-child{flex-basis:100%;background:var(--tx);color:var(--inv)}
+.outcome-actions button:focus-visible,.search-outcome summary:focus-visible{outline:2px solid var(--tx);outline-offset:3px}
+.search-running .glow i{width:100%;transform-origin:left center;background:var(--tx);transition:transform .16s ease-out;animation:none;box-shadow:none}
+.search-running .counts{font-variant-numeric:tabular-nums}
+@media(prefers-reduced-motion:no-preference){
+ .search-outcome{animation:report-in .18s ease-out both}
+ .geo-marker .geo-chosen{animation:spot-in .18s ease-out both}
+ @keyframes report-in{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+ @keyframes spot-in{from{opacity:.55;transform:scale(.78)}to{opacity:1;transform:none}}
+}
+@media(prefers-reduced-motion:reduce){
+ .search-running .glow i,.search-running .tipline,.search-outcome,.geo-marker span{animation:none;transition:none}
+}
+.search-outcome.partial{padding:14px 16px}
+.search-outcome.partial h2{font-size:18px}
+.search-outcome.partial .outcome-actions button:first-child{flex-basis:auto}
+.search-outcome.partial details:not([open]) summary{border-bottom:1px solid var(--ln)}
+.search-outcome.partial summary{margin-top:4px}

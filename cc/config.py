@@ -110,7 +110,7 @@ CHECKOUT_REMINDER_SECONDS = _int("CHECKOUT_REMINDER_SECONDS", 180, 30, 86400)
 EVAL_RESIDENT_CREDITS = _int("EVAL_RESIDENT_CREDITS", 3, 0, 100)
 
 # Меняется при каждом обновлении мини-аппа — телефон забывает старую копию.
-APP_VERSION = "1.8.2"
+APP_VERSION = "1.8.3"
 # Пустое значение или 0 возвращает штатный режим. Любая ошибочная непустая
 # настройка закрывает доступ, пока администратор не исправит её в Railway.
 PREVIEW_USER = os.getenv("CC_PREVIEW_USER", "").strip().casefold().removeprefix("@")

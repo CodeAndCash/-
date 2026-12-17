@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import re
 import secrets
@@ -15,7 +16,7 @@ from . import contacts as cn
 from . import countries
 from . import db
 from . import demand
-from . import niches
+from . import niches, search_report
 from . import scripts
 from .auth import verify_init_data
 from .config import (
@@ -295,11 +296,12 @@ async def _worker(
 ) -> None:
     progress_state = {"found": 0, "checked": 0}
 
-    async def refund():
-        if trial:
-            await db.refund_trial(user_id)
-        else:
-            await db.adjust_usage(user_id, usage_day, -request.count)
+    diagnostics = {}
+
+    async def fail(message):
+        await db.claim_leads(user_id, [], job_id=job_id, checked=progress_state["checked"],
+                             make_report=lambda _: search_report.build(request, diagnostics, 0, error=message),
+                             error=message)
 
     try:
         exclude_keys = await db.existing_lead_keys(user_id)
@@ -321,7 +323,6 @@ async def _worker(
                 "geoapify", GEOAPIFY_DAILY_CREDITS, period="day", amount=credits
             )
 
-        diagnostics = {}
         async with SEARCH_SEMAPHORE:
             leads = await run_search(
                 request.country.upper(),
@@ -344,30 +345,30 @@ async def _worker(
                 require_profile=request.require_profile,
                 require_match=not request.include_single,
                 diagnostics=diagnostics,
+                sample_sites=True,
             )
+        progress_state["checked"] = diagnostics.get("checked", progress_state["checked"])
         for lead in leads:
             lead.setdefault("info", {})["search_id"] = job_id
-        claimed = await db.claim_leads(user_id, leads)
+        report = {}
+
+        def finish(saved):
+            report.update(search_report.build(request, diagnostics, saved, contested=len(leads) - saved))
+            return report
+
+        claimed = await db.claim_leads(user_id, leads, job_id=job_id,
+                                       checked=progress_state["checked"], make_report=finish)
         found = len(claimed)
-        log.info("CC_SEARCH niche=%s pool=%s checked=%s saved=%s social=%s open=%s mapped=%s sources_down=%s",
+        log.info("CC_SEARCH niche=%s pool=%s checked=%s saved=%s social=%s open=%s mapped=%s sources_down=%s skipped=%s",
                  request.niche, diagnostics.get("pool", 0), progress_state["checked"], found,
                  sum(search_engine.has_profile(r.get("contacts") or {}) for r in leads),
                  sum("open" in r["info"].get("link_states", {}).values() for r in leads),
                  sum(r.get("lat") is not None and r.get("lon") is not None for r in leads),
-                 ",".join(diagnostics.get("failures", [])) or "-")
-        if trial:
-            if found == 0:
-                await db.refund_trial(user_id)
-        else:
-            charged = found
-            await db.adjust_usage(user_id, usage_day, charged - request.count)
-        note = "" if found else search_engine.empty_reason(diagnostics, request.require_phone, request.require_social, request.require_profile)
-        await db.job_update(
-            job_id,
-            status="done", error=note,
-            found=found,
-            checked=max(progress_state["checked"], found),
-        )
+                 ",".join(diagnostics.get("failures", [])) or "-",
+                 ",".join(f"{key}={diagnostics[key]}" for key in
+                          ("website", "signal", "taken", "single", "no_phone", "no_profile", "unverified",
+                           "has_bot", "healthy", "no_site", "no_contact", "unknown") if diagnostics.get(key)) or "-")
+        note = report.get("message", "")
         text = f"<b>Поиск завершён</b>\n\nНайдено новых лидов: <b>{found}</b>."
         if found:
             text += "\nОни уже во вкладке «Клиенты»."
@@ -386,16 +387,13 @@ async def _worker(
             if user and not db.is_member(user) and db.trial_left(user, TRIAL_SEARCHES) <= 0:
                 await _notify_trial_over(user_id, found)
     except asyncio.CancelledError:
-        await refund()
-        await db.job_update(job_id, status="error", error="Поиск остановлен при остановке сервера.")
+        await fail("Сервер перезапустился. Повторите поиск.")
         raise
     except GeoError as exc:
-        await refund()
-        await db.job_update(job_id, status="error", error=str(exc))
+        await fail(str(exc))
     except Exception:
         log.exception("Search job %s failed", job_id)
-        await refund()
-        await db.job_update(job_id, status="error", error="Ошибка поиска. Попробуйте ещё раз позже.")
+        await fail("Поиск прервался. Попробуйте ещё раз позже.")
 
 
 @app.get("/api/jobs/{job_id}")
@@ -414,6 +412,7 @@ async def api_job(
         "checked": job["checked"],
         "error": job["error"] if job["status"] == "error" else "",
         "note": job["error"] if job["status"] == "done" else "",
+        "report": json.loads(job.get("report") or "{}"),
     }
     if job["status"] == "done" and job.get("trial"):
         fresh = await db.get_user(user["id"])

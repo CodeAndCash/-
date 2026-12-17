@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
 log = logging.getLogger("cc.recovery")
-SNAPSHOT = "before-search-v5.zip"
+SNAPSHOT = "before-results-v6.zip"
 
 
 def prepare_snapshot(directory: Path) -> Path:

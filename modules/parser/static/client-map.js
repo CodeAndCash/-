@@ -54,6 +54,11 @@ window.ClientMap = (function () {
     document.getElementById("geo-card").innerHTML=leadCard(lead,0);
     if(follow && map) map.setView(xy,Math.max(map.getZoom(),15),{animate:false});
     paint();
+    highlight();
+  }
+  function highlight(){
+    var spot=document.querySelector("#geo-canvas .geo-marker.selected span");
+    if(spot)spot.classList.add("geo-chosen");
   }
   function paint() {
     if(!map || !pins) return;
@@ -119,6 +124,7 @@ window.ClientMap = (function () {
     pins=L.layerGroup().addTo(map);
     map.on("moveend",paint);
     paint();
+    highlight();
     document.querySelector("[data-map-fit]").onclick=fit;
     if(window.ResizeObserver){
       observer=new ResizeObserver(function(){

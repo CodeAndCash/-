@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramNetworkError, TelegramServerError
 from aiogram.types import FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from . import config, db, texts
@@ -157,7 +157,12 @@ async def group_status(uid: int) -> bool | None:
     if not config.GROUP_ID:
         return None
     try:
-        member = await bot.get_chat_member(config.GROUP_ID, uid)
+        try:
+            member = await bot.get_chat_member(config.GROUP_ID, uid)
+        except (TelegramNetworkError, TelegramServerError):
+            # Retry a read only. Preserve existing access on an inconclusive answer.
+            await asyncio.sleep(.4)
+            member = await bot.get_chat_member(config.GROUP_ID, uid)
     except TelegramAPIError as exc:
         if "user not found" in str(exc).lower() or "participant_id_invalid" in str(exc).lower():
             return False

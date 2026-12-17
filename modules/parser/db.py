@@ -189,6 +189,7 @@ async def init() -> None:
                 await db.execute(
                     f"ALTER TABLE jobs ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
                 )
+        await _add_columns(db, "jobs", {"report": "TEXT NOT NULL DEFAULT '{}'"})
         await _add_columns(db, "users", {
             "banned": "INTEGER NOT NULL DEFAULT 0",
             "trial_used": "INTEGER NOT NULL DEFAULT 0",
@@ -459,7 +460,8 @@ async def adjust_usage(uid: int, usage_day: str, delta: int) -> None:
         await db.close()
 
 
-async def claim_leads(uid: int, leads: list[dict]) -> list[dict]:
+async def claim_leads(uid: int, leads: list[dict], *, job_id=None, checked=0,
+                      make_report=None, error="") -> list[dict]:
     """Атомарно закрепляет лиды за пользователем и возвращает те, что достались ему.
 
     Проверка и запись идут в одной транзакции BEGIN IMMEDIATE: SQLite пускает
@@ -469,6 +471,13 @@ async def claim_leads(uid: int, leads: list[dict]) -> list[dict]:
     claimed: list[dict] = []
     try:
         await db.execute("BEGIN IMMEDIATE")
+        if job_id is not None:
+            job = await (await db.execute(
+                "SELECT * FROM jobs WHERE id=? AND user_id=? AND status='running'", (job_id, uid)
+            )).fetchone()
+            if job is None:
+                await db.rollback()
+                return []
         for lead in leads:
             tokens = sorted(claim_tokens(lead))
             if not tokens:
@@ -509,6 +518,21 @@ async def claim_leads(uid: int, leads: list[dict]) -> list[dict]:
                 [(token, lead_id, uid) for token in tokens],
             )
             claimed.append({**lead, "id": lead_id})
+        if job_id is not None:
+            # Commit the cards, quota and result together, including on an empty search.
+            # A late notification error or shutdown cannot refund a completed job twice.
+            found = len(claimed)
+            report = make_report(found) if make_report else {}
+            if job["trial"]:
+                if not found:
+                    await db.execute("UPDATE users SET trial_used=MAX(0,trial_used-1) WHERE id=?", (uid,))
+            else:
+                await db.execute("UPDATE usage SET cnt=MAX(0,cnt+?) WHERE user_id=? AND day=?",
+                                 (found - job["reserved"], uid, job["usage_day"]))
+            await db.execute(
+                "UPDATE jobs SET status=?, found=?, checked=?, error=?, report=? WHERE id=?",
+                ("error" if error else "done", found, max(found, checked),
+                 error or report.get("message", ""), json.dumps(report, ensure_ascii=False), job_id))
         await db.commit()
         return claimed
     except Exception:

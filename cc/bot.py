@@ -32,7 +32,11 @@ async def maintenance_reply(message: Message) -> bool:
     u = message.from_user
     if not maintenance.enabled() or (u and maintenance.matches(u.id, u.username)):
         return False
-    await message.answer(maintenance.message(), reply_markup=access.keyboard([access.app_button("C&C Family")]))
+    try:
+        await message.answer(maintenance.message(), reply_markup=access.keyboard([access.app_button("C&C Family")]))
+    except TelegramAPIError as exc:
+        # Keep the maintenance gate closed even if Telegram cannot deliver the reply.
+        log.warning("Maintenance reply unavailable: %s", type(exc).__name__)
     return True
 
 
